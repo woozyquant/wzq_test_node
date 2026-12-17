@@ -27,6 +27,7 @@ from .wzq.image_loader import WZQImageLoader, WZQImageSplit8
 from .wzq.audio_loader import WZQAudioLoader
 from .wzq.smart_image_size import WZQSmartImageSize
 from .wzq.cut import WZQCut
+from .wzq.face_color_match import WZQFaceColorMatch
 from .wzq.video_combine_v2 import VideoCombineV2
 from .wzq.minimax_h3_prompt import (
     WZQMiniMaxH3MediaInput,
@@ -74,6 +75,7 @@ NODE_CLASS_MAPPINGS = {
     "WZQAudioLoader": WZQAudioLoader,
     "wzq_image_out": WZQSmartImageSize,
     "wzq_cut": WZQCut,
+    "WZQFaceColorMatch": WZQFaceColorMatch,
     "WZQMiniMaxH3Prompt": WZQMiniMaxH3Prompt,
     "WZQMiniMaxH3MediaInput": WZQMiniMaxH3MediaInput,
     "WZQMiniMaxH3MediaOutput": WZQMiniMaxH3MediaOutput,
