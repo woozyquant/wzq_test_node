@@ -23,7 +23,7 @@ from .wzq.my_lora_node import MyLoraLoaderModelOnly
 from .wzq.my_lora_node import MyMultiLoraLoaderModelOnly
 from .wzq.my_lora_node import MyLocalLoraOnlyGallery
 from .wzq.canvas_extend import WZQCanvasExtend
-from .wzq.image_loader import WZQImageLoader
+from .wzq.image_loader import WZQImageLoader, WZQImageSplit8
 from .wzq.audio_loader import WZQAudioLoader
 from .wzq.smart_image_size import WZQSmartImageSize
 from .wzq.cut import WZQCut
@@ -70,6 +70,7 @@ NODE_CLASS_MAPPINGS = {
     "myBatchCount": myBatchCount,
     "myWZQCanvasExtend": WZQCanvasExtend,
     "WZQImageLoader": WZQImageLoader,
+    "WZQImageSplit8": WZQImageSplit8,
     "WZQAudioLoader": WZQAudioLoader,
     "wzq_image_out": WZQSmartImageSize,
     "wzq_cut": WZQCut,
@@ -120,6 +121,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "myWZQCanvasExtend": "🖼️Interactive Canvas Crop / Extend",
     "myImageResizer": "Image Resizer",
     "myImageTiled": "Image Tile Batch",
+    "WZQImageSplit8": "WZQ 图像拆分（前 8 张）",
     "MaskApplierAndCombiner": "🎭Mask Applier and Combiner",
     "myMaskFillHoles": "Mask Fill Holes",
 

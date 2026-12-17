@@ -6,7 +6,7 @@ import { api } from "../../scripts/api.js";
 // 以免将来注册键被修正时前端失效。
 const NODE_TYPES = new Set(["WZQCanvasExtend", "myWZQCanvasExtend"]);
 const HANDLES = ["tl", "t", "tr", "l", "r", "bl", "b", "br"];
-const EDITOR_SIZE = [1160, 740];
+const MIN_EDITOR_HEIGHT = 120;
 const DEFAULT_NODE_SIZE = [1180, 820];
 
 function clamp(value, min, max) {
@@ -88,7 +88,7 @@ class CanvasExtendEditor {
         root.className = "wzq-ce-root";
         root.innerHTML = `
             <style>
-                .wzq-ce-root{width:100%;height:720px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;border:1px solid #35394d;border-radius:7px;background:#171923;color:#dfe2ed;font:13px Inter,system-ui,sans-serif}
+                .wzq-ce-root{width:100%;height:100%;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;border:1px solid #35394d;border-radius:7px;background:#171923;color:#dfe2ed;font:13px Inter,system-ui,sans-serif}
                 .wzq-ce-toolbar{min-height:49px;display:flex;align-items:center;overflow-x:auto;overflow-y:hidden;background:#242735;border-bottom:1px solid #35394d;padding:0 8px;box-sizing:border-box;scrollbar-width:thin}
                 .wzq-ce-group{height:34px;display:flex;align-items:center;gap:5px;padding:0 8px;border-right:1px solid #3a3e50;flex:0 0 auto}
                 .wzq-ce-group:last-child{border-right:0}
@@ -141,13 +141,10 @@ class CanvasExtendEditor {
         this.fillSelect = root.querySelector('[data-field="fill"]');
         this.fillSelect.value = this.state.fillColor;
 
-        const widget = this.node.addDOMWidget("wzq_canvas_extend_editor", "div", root, {
+        this.node.addDOMWidget("wzq_canvas_extend_editor", "div", root, {
             serialize: false,
-            getMinHeight: () => EDITOR_SIZE[1],
-            getMaxHeight: () => EDITOR_SIZE[1],
-            getHeight: () => EDITOR_SIZE[1],
+            getMinHeight: () => MIN_EDITOR_HEIGHT,
         });
-        widget.computeSize = () => [...EDITOR_SIZE];
     }
 
     listen(target, type, handler, options) {
@@ -785,10 +782,6 @@ app.registerExtension({
             const result = originalConfigured?.apply(this, arguments);
             window.setTimeout(() => {
                 this._wzqCanvasExtendEditor?.syncFromWidgets();
-                this.setSize([
-                    Math.max(this.size?.[0] || 0, DEFAULT_NODE_SIZE[0]),
-                    Math.max(this.size?.[1] || 0, DEFAULT_NODE_SIZE[1]),
-                ]);
                 this._wzqCanvasExtendEditor?.scheduleLayoutSync();
             }, 0);
             return result;

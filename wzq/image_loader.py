@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import os
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +17,7 @@ from PIL import Image, ImageOps
 
 import folder_paths
 import node_helpers
+from comfy_execution.graph import ExecutionBlocker
 from server import PromptServer
 
 from . import categories
@@ -24,6 +27,8 @@ IMAGE_EXTENSIONS = {
     ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif", ".svg", ".avif"
 }
 THUMB_SIZE = 512
+CUSTOM_SOURCES = ("custom1", "custom2")
+ORIGINAL_SUFFIX = " [wzq-original]"
 _thumb_dir: str | None = None
 
 
@@ -38,6 +43,37 @@ def _directory(source: str) -> str:
         directory = os.path.join(getattr(folder_paths, "models_dir", os.getcwd()), source)
     os.makedirs(directory, exist_ok=True)
     return os.path.abspath(directory)
+
+
+def _custom_config_path() -> Path:
+    return Path(folder_paths.get_user_directory()) / "wzq_image_loader_folders.json"
+
+
+def _image_loader_config() -> dict:
+    try:
+        config = json.loads(_custom_config_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(config, dict) or any(not isinstance(config.get(source, ""), str) for source in CUSTOM_SOURCES):
+        raise ValueError("Invalid image loader folder configuration")
+    files = config.get("files", [])
+    if not isinstance(files, list) or any(not isinstance(path, str) for path in files):
+        raise ValueError("Invalid image loader file configuration")
+    return config
+
+
+def _save_image_loader_config(config: dict) -> None:
+    config_path = _custom_config_path()
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=config_path.parent, delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(config, handle, ensure_ascii=False, indent=2)
+        os.replace(temporary, config_path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _normalise_annotation(name: str) -> str:
@@ -68,20 +104,38 @@ def _safe_file(source: str, relative_name: str) -> str | None:
     return candidate
 
 
-def _safe_folder(source: str, relative_folder: str) -> str | None:
-    base = os.path.realpath(_directory(source))
+def _within_folder(base: str, path: str) -> bool:
+    try:
+        return os.path.commonpath((base, path)) == base
+    except ValueError:
+        return False
+
+
+def _safe_folder(base: str, relative_folder: str) -> str | None:
     relative_folder = (relative_folder or "").replace("/", os.sep)
     candidate = os.path.realpath(os.path.join(base, relative_folder))
-    try:
-        if os.path.commonpath((base, candidate)) != base:
-            return None
-    except ValueError:
+    return candidate if _within_folder(base, candidate) and os.path.isdir(candidate) else None
+
+
+def _original_path(name: str) -> str | None:
+    if not os.path.isabs(name) or "\0" in name or Path(name).suffix.lower() not in IMAGE_EXTENSIONS:
         return None
-    return candidate if os.path.isdir(candidate) else None
+    path = os.path.realpath(name)
+    try:
+        config = _image_loader_config()
+    except (OSError, ValueError):
+        return None
+    is_registered = Path(path).as_posix() in config.get("files", [])
+    in_custom_folder = any(
+        config.get(source) and _within_folder(config[source], path) for source in CUSTOM_SOURCES
+    )
+    return path if (is_registered or in_custom_folder) and os.path.isfile(path) else None
 
 
 def _annotated_path(name: str) -> str | None:
     name = _normalise_annotation(name)
+    if name.endswith(ORIGINAL_SUFFIX):
+        return _original_path(name.removesuffix(ORIGINAL_SUFFIX))
     try:
         path = folder_paths.get_annotated_filepath(name)
     except Exception:
@@ -117,14 +171,98 @@ def _routes():
 routes = _routes()
 
 
+@routes.get("/wzq/image-loader/folder")
+async def wzq_image_loader_get_folders(_request):
+    try:
+        config = _image_loader_config()
+    except (OSError, ValueError):
+        return web.json_response({"error": "无法读取文件夹配置。"}, status=500)
+    return web.json_response({source: config.get(source, "") for source in CUSTOM_SOURCES})
+
+
+@routes.post("/wzq/image-loader/folder")
+async def wzq_image_loader_set_folder(request):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return web.json_response({"error": "无效的文件夹配置。"}, status=400)
+    if not isinstance(payload, dict) or payload.get("source") not in CUSTOM_SOURCES:
+        return web.json_response({"error": "无效的自定义文件夹。"}, status=400)
+    source, path = payload["source"], payload.get("path")
+    if not isinstance(path, str) or any(char in path for char in "\0\r\n"):
+        return web.json_response({"error": "请输入文件夹的绝对路径。"}, status=400)
+    path = path.strip().strip('"')
+    if not Path(path).is_absolute():
+        return web.json_response({"error": "请输入文件夹的绝对路径。"}, status=400)
+    try:
+        path = str(Path(path).resolve(strict=True))
+        if not os.path.isdir(path):
+            return web.json_response({"error": "该路径指向的不是文件夹。"}, status=400)
+    except (OSError, RuntimeError):
+        return web.json_response({"error": "文件夹不存在或 ComfyUI 无法访问。"}, status=400)
+    try:
+        config = _image_loader_config()
+        config[source] = path
+        _save_image_loader_config(config)
+    except (OSError, ValueError):
+        return web.json_response({"error": "无法保存文件夹配置。"}, status=500)
+    return web.json_response({"root": path})
+
+
+@routes.post("/wzq/image-loader/add")
+async def wzq_image_loader_add(request):
+    if request.content_type != "application/json":
+        return web.json_response({"error": "需要 JSON 请求。"}, status=415)
+    try:
+        payload = await request.json()
+    except ValueError:
+        return web.json_response({"error": "无效的图片路径。"}, status=400)
+    raw_path = payload.get("path") if isinstance(payload, dict) else None
+    if not isinstance(raw_path, str):
+        return web.json_response({"error": "请输入图片的绝对路径。"}, status=400)
+    raw_path = raw_path.strip()
+    if raw_path.startswith('"') and raw_path.endswith('"'):
+        raw_path = raw_path[1:-1]
+    path = Path(raw_path)
+    if not path.is_absolute() or "\0" in raw_path or raw_path.splitlines() != [raw_path]:
+        return web.json_response({"error": "请输入图片的绝对路径。"}, status=400)
+    try:
+        path = path.resolve(strict=True)
+        reference = path.as_posix()
+        if not path.is_file() or path.suffix.lower() not in IMAGE_EXTENSIONS or reference.splitlines() != [reference]:
+            return web.json_response({"error": "请选择支持的图片文件。"}, status=400)
+        with node_helpers.pillow(Image.open, path) as image:
+            image.verify()
+    except (OSError, RuntimeError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return web.json_response({"error": "无法读取图片，请检查路径和文件格式。"}, status=400)
+    try:
+        config = _image_loader_config()
+        files = config.setdefault("files", [])
+        if reference not in files:
+            files.append(reference)
+            _save_image_loader_config(config)
+    except (OSError, ValueError):
+        return web.json_response({"error": "无法保存图片引用。"}, status=500)
+    return web.json_response({"reference": reference + ORIGINAL_SUFFIX})
+
+
 @routes.get("/wzq/image-loader/files")
 async def wzq_image_loader_files(request):
     source = request.rel_url.query.get("source", "input")
-    if source not in ("input", "output"):
+    if source not in ("input", "output", *CUSTOM_SOURCES):
         return web.json_response({"error": "invalid source"}, status=400)
-    base = _directory(source)
+    custom = source in CUSTOM_SOURCES
     requested_folder = request.rel_url.query.get("folder", "").strip("/\\")
-    current = _safe_folder(source, requested_folder)
+    if custom:
+        try:
+            base = _image_loader_config().get(source, "")
+        except (OSError, ValueError):
+            return web.json_response({"error": "无法读取文件夹配置。"}, status=500)
+        if not requested_folder and (not base or not os.path.isdir(base)):
+            return web.json_response({"root": base, "unavailable": True, "folders": [], "files": []})
+    else:
+        base = os.path.realpath(_directory(source))
+    current = _safe_folder(base, requested_folder) if base else None
     if current is None:
         return web.json_response({"error": "invalid folder"}, status=400)
 
@@ -134,8 +272,11 @@ async def wzq_image_loader_files(request):
     folders = []
     files = []
     try:
-        entries = list(os.scandir(current))
+        with os.scandir(current) as listing:
+            entries = list(listing)
     except OSError as error:
+        if custom and not requested_folder:
+            return web.json_response({"root": base, "unavailable": True, "folders": [], "files": []})
         return web.json_response({"error": str(error)}, status=500)
 
     for entry in entries:
@@ -148,9 +289,12 @@ async def wzq_image_loader_files(request):
                 continue
             if Path(entry.name).suffix.lower() not in IMAGE_EXTENSIONS:
                 continue
+            if custom and any(char in entry.path for char in "\r\n"):
+                continue
             stat = entry.stat(follow_symlinks=False)
             files.append({
                 "name": relative_name,
+                **({"reference": Path(entry.path).as_posix() + ORIGINAL_SUFFIX} if custom else {}),
                 "display_name": entry.name,
                 "size": stat.st_size,
                 "mtime": stat.st_mtime,
@@ -162,6 +306,7 @@ async def wzq_image_loader_files(request):
     files.sort(key=lambda item: (-item["mtime"], item["name"].lower()))
     parent = current_folder.rsplit("/", 1)[0] if "/" in current_folder else ""
     return web.json_response({
+        **({"root": base} if custom else {}),
         "folder": current_folder,
         "parent": parent,
         "folders": folders,
@@ -171,16 +316,21 @@ async def wzq_image_loader_files(request):
 
 @routes.get("/wzq/image-loader/thumb")
 async def wzq_image_loader_thumb(request):
-    name = _normalise_annotation(request.rel_url.query.get("name", ""))
-    # All previews share one cache entry: longest edge 512 px, aspect ratio preserved.
-    size = THUMB_SIZE
+    query = request.rel_url.query
+    name = _normalise_annotation(query.get("name", ""))
+    full_size = query.get("full") == "1"
+    size = "full" if full_size else THUMB_SIZE
+    extension = "png" if full_size else "jpg"
     path = _annotated_path(name)
     if not path:
         return web.Response(text="image not found", status=404)
 
     stat = os.stat(path)
+    if query.get("info") == "1":
+        return web.json_response({"size": stat.st_size})
+
     digest = hashlib.sha256(f"{path}|{stat.st_mtime_ns}|{stat.st_size}|{size}".encode()).hexdigest()
-    cache_path = os.path.join(_thumb_cache(), digest + ".jpg")
+    cache_path = os.path.join(_thumb_cache(), f"{digest}.{extension}")
     if request.headers.get("If-None-Match") == digest:
         return web.Response(status=304)
     try:
@@ -193,9 +343,12 @@ async def wzq_image_loader_thumb(request):
             if getattr(image, "n_frames", 1) > 1:
                 image.seek(0)
             image = image.convert("RGB")
-            image.thumbnail((size, size), Image.Resampling.LANCZOS)
             buffer = io.BytesIO()
-            image.save(buffer, "JPEG", quality=88)
+            if full_size:
+                image.save(buffer, "PNG")
+            else:
+                image.thumbnail((THUMB_SIZE, THUMB_SIZE), Image.Resampling.LANCZOS)
+                image.save(buffer, "JPEG", quality=88)
             data = buffer.getvalue()
             with open(cache_path, "wb") as handle:
                 handle.write(data)
@@ -203,7 +356,7 @@ async def wzq_image_loader_thumb(request):
         return web.Response(text=str(error), status=500)
     return web.Response(
         body=data,
-        content_type="image/jpeg",
+        content_type="image/png" if full_size else "image/jpeg",
         headers={"Cache-Control": "no-cache", "ETag": digest},
     )
 
@@ -326,5 +479,30 @@ class WZQImageLoader:
         )
 
 
-NODE_CLASS_MAPPINGS = {"WZQImageLoader": WZQImageLoader}
-NODE_DISPLAY_NAME_MAPPINGS = {"WZQImageLoader": "WZQ 图像加载器"}
+class WZQImageSplit8:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"images": ("IMAGE",)}}
+
+    INPUT_IS_LIST = True
+    RETURN_TYPES = ("IMAGE",) * 8
+    RETURN_NAMES = tuple(f"image{index}" for index in range(1, 9))
+    FUNCTION = "split_images"
+    CATEGORY = categories.IMAGE
+    DESCRIPTION = "接收图像列表或批次，将前 8 张依次输出。不足 8 张时，未填充的输出跳过下游执行。"
+
+    def split_images(self, images):
+        outputs = []
+        for batch in images:
+            remaining = len(self.RETURN_TYPES) - len(outputs)
+            outputs.extend(batch[index:index + 1] for index in range(min(remaining, len(batch))))
+            if len(outputs) == len(self.RETURN_TYPES):
+                break
+
+        count = len(outputs)
+        outputs.extend(ExecutionBlocker(None) for _ in range(count, len(self.RETURN_TYPES)))
+        return {"ui": {"wzq_image_count": [count]}, "result": tuple(outputs)}
+
+
+NODE_CLASS_MAPPINGS = {"WZQImageLoader": WZQImageLoader, "WZQImageSplit8": WZQImageSplit8}
+NODE_DISPLAY_NAME_MAPPINGS = {"WZQImageLoader": "WZQ 图像加载器", "WZQImageSplit8": "WZQ 图像拆分（前 8 张）"}
