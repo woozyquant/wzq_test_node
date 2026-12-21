@@ -23,6 +23,8 @@ from .wzq.my_lora_node import MyLoraLoaderModelOnly
 from .wzq.my_lora_node import MyMultiLoraLoaderModelOnly
 from .wzq.my_lora_node import MyLocalLoraOnlyGallery
 from .wzq.canvas_extend import WZQCanvasExtend
+from .wzq.h3_erp_canvas import H3ERPCanvas
+from .wzq.panorama_preview import WZQPanoramaPreview
 from .wzq.image_loader import WZQImageLoader, WZQImageSplit8
 from .wzq.audio_loader import WZQAudioLoader
 from .wzq.smart_image_size import WZQSmartImageSize
@@ -70,6 +72,8 @@ NODE_CLASS_MAPPINGS = {
     "myCheckStringEmptyxxx": myCheckStringEmpty,
     "myBatchCount": myBatchCount,
     "myWZQCanvasExtend": WZQCanvasExtend,
+    "H3ERPCanvas": H3ERPCanvas,
+    "WZQPanoramaPreview": WZQPanoramaPreview,
     "WZQImageLoader": WZQImageLoader,
     "WZQImageSplit8": WZQImageSplit8,
     "WZQAudioLoader": WZQAudioLoader,
@@ -121,6 +125,8 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "wzq_image_out": "Smart Image Size",
     "wzq_cut": "wzq_cut",
     "myWZQCanvasExtend": "🖼️Interactive Canvas Crop / Extend",
+    "H3ERPCanvas": "H3 Image 360° ERP Canvas",
+    "WZQPanoramaPreview": "WZQ 360° 全景预览",
     "myImageResizer": "Image Resizer",
     "myImageTiled": "Image Tile Batch",
     "WZQImageSplit8": "WZQ 图像拆分（前 8 张）",

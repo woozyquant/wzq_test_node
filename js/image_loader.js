@@ -1,5 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
+import { createRegionEditor } from "./image_region.js";
 
 const NODE_NAME = "WZQImageLoader";
 const SPLIT_NODE_NAME = "WZQImageSplit8";
@@ -140,7 +141,26 @@ function setWidget(node, name, value) {
     node.graph?.setDirtyCanvas(true, true);
 }
 
+function regionsOf(node) {
+    try {
+        return new Map(Object.entries(JSON.parse(widget(node, "crop_data")?.value || "{}"))
+            .filter(([, rect]) => Array.isArray(rect) && rect.length === 4 && rect.every(Number.isSafeInteger)));
+    } catch {
+        return new Map();
+    }
+}
+
+function saveRegions(node, regions) {
+    setWidget(node, "crop_data", regions.size ? JSON.stringify(Object.fromEntries(regions)) : "");
+}
+
 function setNames(node, names) {
+    if (widget(node, "upload_mode")?.value !== "replace") {
+        const regions = regionsOf(node);
+        const keep = new Set(names);
+        for (const key of regions.keys()) if (!keep.has(key)) regions.delete(key);
+        saveRegions(node, regions);
+    }
     setWidget(node, "image_list", [...new Set(names.filter(Boolean))].join("\n"));
 }
 
@@ -893,6 +913,7 @@ class ImageLoaderGallery {
             this.single.style.display = "none";
             this.grid.style.display = "grid";
             this.grid.replaceChildren();
+            const regions = regionsOf(this.node);
             const numberWidth = String(names.length).length;
             names.forEach((name, index) => {
                 const card = document.createElement("div");
@@ -902,7 +923,8 @@ class ImageLoaderGallery {
                 const image = document.createElement("img");
                 image.loading = "lazy";
                 image.draggable = false;
-                image.src = previewUrl(name);
+                const region = regions.get(name);
+                image.src = previewUrl(name) + (region ? "&crop=" + region.join(",") : "");
                 image.style.cssText = "width:100%;height:100%;object-fit:contain;display:block;";
                 const label = document.createElement("div");
                 label.title = name;
@@ -1000,7 +1022,10 @@ class ImageLoaderGallery {
         close.style.cssText += ";width:auto;padding-inline:10px;";
         close.autofocus = true;
         close.onclick = () => dialog.close();
-        header.append(title, dimensions, fileSize, close);
+        const crop = button("区域选择", "拖动框选区域，关闭预览时保存");
+        crop.style.cssText += ";width:auto;padding-inline:10px;";
+        crop.disabled = true;
+        header.append(title, dimensions, fileSize, crop, close);
 
         const viewport = document.createElement("div");
         viewport.style.cssText = "position:relative;display:grid;place-items:center;overflow:hidden;user-select:none;touch-action:none;";
@@ -1016,6 +1041,7 @@ class ImageLoaderGallery {
             dimensions.textContent = `${image.naturalWidth} × ${image.naturalHeight} px`;
             status.hidden = true;
             image.hidden = false;
+            crop.disabled = false;
             viewport.style.cursor = "grab";
         };
         image.onerror = () => { status.textContent = "图片加载失败"; };
@@ -1060,13 +1086,35 @@ class ImageLoaderGallery {
             viewport.style.cursor = "grab";
         };
 
+        let editor;
+        crop.onclick = () => {
+            if (!editor) {
+                const rect = regionsOf(this.node).get(name);
+                const [x,y,w,h] = rect || [];
+                const valid = x >= 0 && y >= 0 && w > 0 && h > 0 &&
+                    x+w <= image.naturalWidth && y+h <= image.naturalHeight;
+                editor = createRegionEditor(image, valid ? rect : null);
+                layout.append(editor.root);
+            }
+            const editing = viewport.style.display !== "none";
+            viewport.style.display = editing ? "none" : "grid";
+            editor.root.style.display = editing ? "grid" : "none";
+            crop.textContent = editing ? "完成选择" : "区域选择";
+        };
         viewport.append(image, status);
         layout.append(header, viewport);
         dialog.append(layout);
         dialog.addEventListener("close", () => {
             dialog.remove();
             if (this.previewDialog === dialog) this.previewDialog = null;
-        });
+            if (editor && namesOf(this.node).includes(name)) {
+                const regions = regionsOf(this.node);
+                if (editor.region) regions.set(name, editor.region);
+                else regions.delete(name);
+                saveRegions(this.node, regions);
+                this.render();
+            }
+        }, { once: true });
         this.previewDialog = dialog;
         document.body.appendChild(dialog);
         dialog.showModal();
@@ -1348,6 +1396,7 @@ app.registerExtension({
             for (const name of ["image_list", "index", "batch_mode"]) hideWidget(widget(this, name));
             ensureWidget(this, "mask_data", "");
             ensureWidget(this, "upload_mode", "append");
+            ensureWidget(this, "crop_data", "");
             this.setSize([Math.max(560, this.size?.[0] || 0), Math.max(520, this.size?.[1] || 0)]);
             this.minWidth = Math.max(420, this.minWidth || 0);
             this.minHeight = Math.max(360, this.minHeight || 0);

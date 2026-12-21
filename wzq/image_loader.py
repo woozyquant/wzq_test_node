@@ -314,6 +314,15 @@ async def wzq_image_loader_files(request):
     })
 
 
+def _crop_image(image, region):
+    if not isinstance(region, list) or len(region) != 4 or any(type(n) is not int for n in region):
+        return image
+    x, y, w, h = region
+    if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > image.width or y + h > image.height:
+        return image
+    return image.crop((x, y, x + w, y + h))
+
+
 @routes.get("/wzq/image-loader/thumb")
 async def wzq_image_loader_thumb(request):
     query = request.rel_url.query
@@ -329,6 +338,13 @@ async def wzq_image_loader_thumb(request):
     if query.get("info") == "1":
         return web.json_response({"size": stat.st_size})
 
+    region = None
+    if not full_size and query.get("crop"):
+        try:
+            region = [int(n) for n in query["crop"].split(",")]
+        except ValueError:
+            return web.Response(status=400)
+        size = f"{size}|{region}"
     digest = hashlib.sha256(f"{path}|{stat.st_mtime_ns}|{stat.st_size}|{size}".encode()).hexdigest()
     cache_path = os.path.join(_thumb_cache(), f"{digest}.{extension}")
     if request.headers.get("If-None-Match") == digest:
@@ -342,7 +358,7 @@ async def wzq_image_loader_thumb(request):
             image = ImageOps.exif_transpose(image)
             if getattr(image, "n_frames", 1) > 1:
                 image.seek(0)
-            image = image.convert("RGB")
+            image = _crop_image(image, region).convert("RGB")
             buffer = io.BytesIO()
             if full_size:
                 image.save(buffer, "PNG")
@@ -384,7 +400,7 @@ async def wzq_image_loader_delete(request):
     return web.json_response({"deleted": deleted, "errors": errors})
 
 
-def _load_tensor(name: str) -> torch.Tensor | None:
+def _load_tensor(name: str, region=None) -> torch.Tensor | None:
     path = _annotated_path(name)
     if not path:
         return None
@@ -393,7 +409,7 @@ def _load_tensor(name: str) -> torch.Tensor | None:
         image = ImageOps.exif_transpose(image)
         if getattr(image, "n_frames", 1) > 1:
             image.seek(0)
-        array = np.asarray(image.convert("RGB"), dtype=np.float32) / 255.0
+        array = np.asarray(_crop_image(image, region).convert("RGB"), dtype=np.float32) / 255.0
         return torch.from_numpy(array).unsqueeze(0)
     except Exception as error:
         print(f"[WZQ Image Loader] Failed to load {name!r}: {error}")
@@ -428,6 +444,7 @@ class WZQImageLoader:
             "hidden": {
                 "mask_data": ("STRING", {"default": ""}),
                 "upload_mode": ("STRING", {"default": "append"}),
+                "crop_data": ("STRING", {"default": ""}),
             },
         }
 
@@ -439,10 +456,15 @@ class WZQImageLoader:
     DESCRIPTION = "在节点面板中浏览、上传并排列多张图像，输出图像列表、单图与遮罩。"
     OUTPUT_TOOLTIPS = ("所选图像列表。", "当前单张图像。", "图像遮罩。")
 
-    def load_images(self, image_list, index, batch_mode, mask_data="", upload_mode="append"):
-        del upload_mode
+    def load_images(self, image_list, index, batch_mode, mask_data="", upload_mode="append", crop_data=""):
+        try:
+            regions = json.loads(crop_data) if crop_data and upload_mode != "replace" else {}
+        except (TypeError, ValueError):
+            regions = {}
+        if not isinstance(regions, dict):
+            regions = {}
         names = [_normalise_annotation(name) for name in (image_list or "").splitlines() if name.strip()]
-        images = [image for name in names if (image := _load_tensor(name)) is not None]
+        images = [image for name in names if (image := _load_tensor(name, regions.get(name))) is not None]
         if not images:
             empty_image = torch.zeros((1, 1, 1, 3), dtype=torch.float32)
             empty_mask = torch.zeros((1, 1), dtype=torch.float32)
