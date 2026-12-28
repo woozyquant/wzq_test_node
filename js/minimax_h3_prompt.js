@@ -8,9 +8,10 @@ const PROMPT_SNIPPET_TERMINATOR = /[\s,.，。“”"'‘’、;；:：!?！？(
 
 const NODE = "WZQMiniMaxH3Prompt";
 const RH_NODE_IDS = [NODE];
-const WIDTH = 500;
-const PANEL_WIDTH = 476;
-const INITIAL_NODE_HEIGHT = Math.round(WIDTH * 2 * 0.9);
+const DEFAULT_NODE_WIDTH = 500;
+const MIN_NODE_WIDTH = 380;
+const PANEL_GUTTER = 24;
+const INITIAL_NODE_HEIGHT = Math.round(DEFAULT_NODE_WIDTH * 2 * 0.9);
 const MAX_RESTORED_NODE_HEIGHT = INITIAL_NODE_HEIGHT * 1.5;
 const MIN_NODE_HEIGHT = 0;
 const ASPECTS = {
@@ -362,14 +363,10 @@ async function uploadFile(file) {
 
 function createPanel(node) {
     if (typeof node.addDOMWidget !== "function") return false;
-    // The node itself has a fixed 500px width. Do not cap the panel with
-    // max-width:100%: while a workflow/tab is being restored, ComfyUI can
-    // briefly report a narrower DOM-widget wrapper. That transient width was
-    // retained after the node returned to 500px, leaving the panel compressed
-    // until a browser refresh or node rebuild.
-    const root = make("div", { position: "relative", width: `${PANEL_WIDTH}px`, minWidth: `${PANEL_WIDTH}px`, boxSizing: "border-box", color: "#d7e3ef", fontFamily: "Arial,sans-serif", fontSize: "12px", userSelect: "none", padding: "3px 0 2px", overflow: "visible" });
+    const root = make("div", { position: "relative", minWidth: "0", boxSizing: "border-box", color: "#d7e3ef", fontFamily: "Arial,sans-serif", fontSize: "12px", userSelect: "none", padding: "3px 0 2px", overflow: "visible" });
     Object.assign(root.style, {
         display: "grid",
+        gridTemplateColumns: "minmax(0, 1fr)",
         gridTemplateRows: "auto auto auto minmax(0, 1fr)",
         alignItems: "stretch",
         height: "100%",
@@ -378,6 +375,8 @@ function createPanel(node) {
     });
     const style = make("style");
     style.textContent = `
+      .ghh3-dynamic .ghh3-card,.ghh3-dynamic .ghh3-drop{box-sizing:border-box;width:100%;min-width:0;max-height:140px}
+      .ghh3-keygrid .ghh3-card,.ghh3-keygrid .ghh3-drop{max-height:180px}
       .ghh3-modes{display:grid;grid-template-columns:1fr 1fr;border:1px solid #2d4255;border-radius:9px;overflow:hidden;margin:3px 0 6px}
       .ghh3-mode{height:30px;border:0;background:#14202c;color:#d9e5ef;font-size:13px;cursor:pointer}.ghh3-mode.active{background:#0aa4d6;color:#06131b;font-weight:600}
       .ghh3-box{border:1px solid #334a5d;border-radius:8px;padding:7px;margin:0 0 6px;background:#111c27}.ghh3-title{font-size:12px;color:#edf5fb;margin-bottom:3px}.ghh3-hint{font-size:10px;color:#8697a7;line-height:1.3}
@@ -478,11 +477,11 @@ function createPanel(node) {
     domWidget.options = domWidget.options || {}; domWidget.options.serialize = false;
     domWidget.options.getMinHeight = () => MIN_NODE_HEIGHT;
     domWidget.options.getHeight = () => "100%";
-    domWidget.options.minNodeSize = [WIDTH, 0];
+    domWidget.options.minNodeSize = [MIN_NODE_WIDTH, 0];
     const baseComputeSize = node.computeSize.bind(node);
     node.computeSize = function(out) {
         const measured = baseComputeSize(out);
-        measured[0] = WIDTH;
+        measured[0] = MIN_NODE_WIDTH;
         return measured;
     };
     const promptWidget = widget(node, "prompt"); hideWidget(widget(node, "main_mode")); hideWidget(promptWidget);
@@ -1465,7 +1464,7 @@ function nodeColorToCss(value) {
         event.preventDefault();
         event.stopImmediatePropagation();
     }, true);
-    function syncLayout(height = userHeight, writeNode = false) {
+    function syncLayout(height = userHeight, writeNode = false, width = node.size?.[0]) {
         if (layoutLock) return;
         layoutLock = true;
         try {
@@ -1474,9 +1473,12 @@ function nodeColorToCss(value) {
                 ? Math.max(0, Math.ceil(numericHeight))
                 : userHeight;
             userHeight = nextHeight;
-            if (writeNode && (node.size?.[0] !== WIDTH || node.size?.[1] !== nextHeight)) {
-                node.setSize([WIDTH, nextHeight]);
+            // Use graph coordinates, since the DOM wrapper can briefly shrink during tab restoration.
+            const nextWidth = Math.max(MIN_NODE_WIDTH, Number(width) || DEFAULT_NODE_WIDTH);
+            if (writeNode && (node.size?.[0] !== nextWidth || node.size?.[1] !== nextHeight)) {
+                node.setSize([nextWidth, nextHeight]);
             }
+            root.style.width = `${nextWidth - PANEL_GUTTER}px`;
             root.style.height = "100%";
             // The rich editor is absolutely bounded by promptWrap. Keeping an
             // inline 100% height here would add the 22px toolbar once again and
@@ -1490,7 +1492,7 @@ function nodeColorToCss(value) {
     const previousOnResize = node.onResize;
     node.onResize = function(...args) {
         const nextHeight = Number(this.size?.[1]);
-        if (this.size?.[0] !== WIDTH) this.size[0] = WIDTH;
+        if (this.size?.[0] < MIN_NODE_WIDTH) this.size[0] = MIN_NODE_WIDTH;
         previousOnResize?.apply(this, args);
         if (layoutLock || !Number.isFinite(nextHeight)) return;
         syncLayout(nextHeight, false);
@@ -3133,6 +3135,7 @@ function nodeColorToCss(value) {
     for (const hook of ["onAdded", "onConfigure", "onGraphConfigured"]) {
         const old = node[hook];
         node[hook] = function(...args) {
+            const configuredWidth = hook === "onConfigure" ? args[0]?.size?.[0] : undefined;
             const configuredState = hook === "onConfigure" ? args[0]?.properties?.[stateKey] : null;
             const result = old?.apply(this, args);
             sanitizeHiddenInputs(this);
@@ -3199,7 +3202,7 @@ function nodeColorToCss(value) {
                 refreshExternalDuration();
                 refreshExternalMedia();
                 render();
-                syncLayout(userHeight, true);
+                syncLayout(userHeight, true, configuredWidth);
                 if (currentRestoreEpoch === restoreEpoch) restoringState = false;
                 });
             }
@@ -3279,8 +3282,8 @@ function nodeColorToCss(value) {
             userHeight = Math.max(0, Number(savedState.height));
         }
         advanced.open = !!savedState.advanced;
-        if (node.size?.[0] !== WIDTH || node.size?.[1] !== userHeight) node.setSize([WIDTH, userHeight]);
-        syncLayout(userHeight, true);
+        const initialWidth = initialRestoreEpoch === restoreEpoch ? DEFAULT_NODE_WIDTH : node.size?.[0];
+        syncLayout(userHeight, true, initialWidth);
         refreshPromptConnection();
         refreshExternalDuration();
         refreshExternalMedia();
