@@ -212,7 +212,8 @@ conditioning、latent 或 VAE 输出。输出包括 `final_prompt`（`STRING`）
   不连接 `video_info` 时按24 FPS处理，可将 VHS 的 `force_rate` 设为24；VHS 的 `vae`
   保持不连接，以输出图像帧。
 - `MiniMax-H3 Media Output (WZQ)` 可直接连接「wzq 素材」的图像 → `images`、视频 → `videos`、独立音频 → `audios`。可只接需要的类型，也可三路全接。按上传顺序分别输出到 `ref_image_1–9`、`ref_video_1–3` 和 `ref_audio_1–3`，超过上限会提示。单图也会输出到空闲的 `first_frame`。
-  可选的 `media_in` 接收一个 H3 素材包，直连素材优先覆盖同编号参考槽，其余槽位保留。节点拆分输出11路 `IMAGE`、
+  可选的 `media_in` 接收一个 H3 素材包，直连素材优先覆盖同编号参考槽，其余槽位保留。首个输出 `media_out` 将合并后的素材包传给 `MiniMax-H3 Prompt (WZQ)` 等节点的 `media_in`。旧版画布工作流加载时自动调整连线，直接使用旧 API JSON 时需将此节点原输出索引加 1。
+  节点另拆分输出11路 `IMAGE`、
   3路兼容内置 H3 节点的24 FPS视频帧 `IMAGE`、4路 `AUDIO`，并额外保留3路
   原始 `VIDEO` 和对应的3路视频音轨 `AUDIO`；在提示词面板中裁剪过的音频会按
   所选起止时间输出实际裁剪后的 waveform。

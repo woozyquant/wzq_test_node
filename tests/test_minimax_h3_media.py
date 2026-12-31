@@ -59,6 +59,27 @@ class MiniMaxH3MediaTests(unittest.TestCase):
         self.assertIs(result["ref_video_audio_1"], audio[1])
         self.assertIsNone(result["ref_video_2"])
 
+    def test_media_out_chains_to_prompt_and_back(self):
+        prompt = h3.WZQMiniMaxH3Prompt()
+        self.assertEqual(self.output.RETURN_NAMES[0], "media_out")
+        self.assertEqual(self.output.RETURN_TYPES[0], prompt.INPUT_TYPES()["optional"]["media_in"][0])
+        image = torch.zeros(1, 2, 3, 3)
+        video = VideoFromComponents(VideoComponents(images=image, frame_rate=Fraction(24)))
+        audio = {"waveform":torch.zeros(1, 1, 100), "sample_rate":100}
+        source, = self.input.pack(ref_audio_1=audio, ref_image_1=image + 1)
+        source["items"][-1].update(trimStart=0.1, trimEnd=0.6)
+        result = self.output.unpack([source], images=[image], videos=[video])
+        self.assertEqual(len(result), len(self.output.RETURN_NAMES))
+        kwargs = {k: v[1]["default"] for k, v in prompt.INPUT_TYPES()["required"].items()}
+        kwargs.update(main_mode="all_reference", prompt="test", media_in=result[0])
+        _, forwarded = prompt.final_prompt(**kwargs)
+        unpacked = dict(zip(self.output.RETURN_NAMES, self.output.unpack([forwarded])))
+        self.assertIs(unpacked["first_frame"], image)
+        self.assertIs(unpacked["ref_image_1"], image)
+        self.assertIs(unpacked["ref_video_file_1"], video)
+        self.assertEqual(unpacked["ref_audio_1"]["waveform"].shape[-1], 50)
+        self.assertEqual(source["items"][0]["value"].min().item(), 1)
+
     def test_direct_image_and_bundle_priority(self):
         image, old = torch.ones(1, 2, 2, 3), torch.zeros(1, 2, 2, 3)
         bundle, = self.input.pack(first_frame=old, ref_image_1=old, ref_image_2=old)
@@ -66,7 +87,9 @@ class MiniMaxH3MediaTests(unittest.TestCase):
         self.assertIs(result["first_frame"], old)
         self.assertIs(result["ref_image_1"], image)
         self.assertIs(result["ref_image_2"], old)
-        self.assertIs(self.output.unpack(images=[image])[0], image)
+        single = self.output.unpack(images=[image])
+        self.assertIs(single[1], image)
+        self.assertEqual([item["slot"] for item in single[0]["items"]], ["first_frame", "ref_image_1"])
         for key, count in (("images", 10), ("videos", 4), ("audios", 4)):
             with self.assertRaisesRegex(ValueError, "MiniMax H3"):
                 self.output.unpack(**{key: [image] * count})

@@ -1,5 +1,6 @@
 import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
+import { collectOutputMedia, migrateMediaOutputs } from "./common/h3_media_output.js";
 
 const OPTIMIZER_DONE_SOUND_URL = "";
 const PROMPT_SNIPPETS_STORAGE_KEY = "WZQ.MiniMaxH3.PromptSnippets";
@@ -346,8 +347,9 @@ function kindOf(file) {
     if (file.type?.startsWith("audio/") || /\.(mp3|wav|flac|m4a|ogg|aac)$/i.test(file.name)) return "audio";
     return null;
 }
-function fileUrl(name) {
+function fileUrl(name, crop) {
     if (!name || name === "(none)") return "";
+    if (crop) return api.apiURL("/wzq/image-loader/thumb?name=" + encodeURIComponent(name) + "&crop=" + crop.join(","));
     const parts = String(name).replaceAll("\\", "/").split("/").filter(Boolean);
     const filename = parts.pop() || "";
     const params = new URLSearchParams({ filename, type: "input", subfolder: parts.join("/") });
@@ -951,7 +953,7 @@ function createPanel(node) {
                         if (thumbnail) preview.src = thumbnail;
                     } else {
                         const previewName = mediaEntry?.previewName || (!mediaEntry?.external ? mediaEntry?.name : "");
-                        if (previewName) preview.src = fileUrl(previewName);
+                        if (previewName) preview.src = fileUrl(previewName, mediaEntry?.crop);
                     }
                 }
                 preview.contentEditable = "false";
@@ -1657,6 +1659,11 @@ function nodeColorToCss(value) {
             }
             return;
         }
+        if (nodeClass(sourceNode) === "WZQMiniMaxH3MediaOutput") {
+            collectConnectedMedia(linkedOrigin(sourceNode, "media_in"), collected, visited);
+            collectOutputMedia(sourceNode, collected, linkedOrigin, sourceFilename);
+            return;
+        }
         if (nodeClass(sourceNode) !== "WZQMiniMaxH3MediaInput") return;
         collectConnectedMedia(linkedOrigin(sourceNode, "media_in"), collected, visited);
         for (const slot of mediaSlots) {
@@ -1679,7 +1686,7 @@ function nodeColorToCss(value) {
         const collected = new Map();
         collectConnectedMedia(linkedOrigin(node, "media_in"), collected);
         const signature = JSON.stringify([...collected.entries()].map(([slot, entry]) => [
-            slot, entry.kind, entry.name, entry.previewName, entry.sourceNodeId,
+            slot, entry.kind, entry.name, entry.previewName, entry.sourceNodeId, entry.crop,
         ]));
         if (signature === externalMediaSignature) return;
         const changed = [...externalMedia.values(), ...collected.values()];
@@ -1718,7 +1725,7 @@ function nodeColorToCss(value) {
             refreshSize?.();
             return;
         }
-        const url = fileUrl(entry.previewName || (!entry.external ? entry.name : ""));
+        const url = fileUrl(entry.previewName || (!entry.external ? entry.name : ""), entry.crop);
         if (!url) {
             adaptiveRatio = 16 / 9;
             refreshSize?.();
@@ -2421,7 +2428,7 @@ function nodeColorToCss(value) {
             const item = { kind: spec.kind, label: spec.label, labelOnly: !!spec.labelOnly };
             const previewName = entry.previewName || (!entry.external ? entry.name : "");
             if (optimizerSettings?.read_media !== false && spec.kind === "image" && previewName) {
-                if (!runninghub || runninghubImages < 8) item.images = [await lowImageData(fileUrl(previewName))];
+                if (!runninghub || runninghubImages < 8) item.images = [await lowImageData(fileUrl(previewName, entry.crop))];
                 runninghubImages++;
             }
             else if (optimizerSettings?.read_media !== false && spec.kind === "video" && !spec.labelOnly && previewName) {
@@ -2894,7 +2901,7 @@ function nodeColorToCss(value) {
             item.appendChild(make("div", { height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "#0db5e8", fontSize: "22px" }, symbol));
             item.style.borderStyle = "dashed";
         }
-        else if (entry.kind === "image") { const img = make("img"); img.src = fileUrl(previewName); item.appendChild(img); }
+        else if (entry.kind === "image") { const img = make("img"); img.src = fileUrl(previewName, entry.crop); item.appendChild(img); }
         else if (entry.kind === "video") { const video = make("video"); video.src = fileUrl(previewName); video.muted = !!entry.muted; video.preload = "metadata"; item.appendChild(video); const play = make("button", {}, "▶"); play.className = "ghh3-play"; play.onclick = e => { e.stopPropagation(); video.muted = !!entry.muted; video.paused ? video.play() : video.pause(); }; item.appendChild(play); }
         else {
             item.appendChild(make("div", { height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "#8ea3b4", fontSize: "22px" }, "♫"));
@@ -3294,6 +3301,9 @@ function nodeColorToCss(value) {
 
 app.registerExtension({
     name: "wzq.minimax_h3_prompt",
+    beforeConfigureGraph(data) {
+        migrateMediaOutputs(data);
+    },
     rh: {
         type: "nodes",
         nodes: RH_NODE_IDS,

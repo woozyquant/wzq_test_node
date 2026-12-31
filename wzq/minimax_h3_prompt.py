@@ -563,6 +563,7 @@ class WZQMiniMaxH3MediaOutput:
     INPUT_IS_LIST = True
 
     RETURN_TYPES = (
+        MEDIA_TYPE,
         *("IMAGE" for _slot in IMAGE_SLOTS),
         *("IMAGE" for _slot in VIDEO_SLOTS),
         *("AUDIO" for _slot in AUDIO_SLOTS),
@@ -570,6 +571,7 @@ class WZQMiniMaxH3MediaOutput:
         *("AUDIO" for _slot in VIDEO_SLOTS),
     )
     RETURN_NAMES = (
+        "media_out",
         *IMAGE_SLOTS,
         *VIDEO_SLOTS,
         *AUDIO_SLOTS,
@@ -578,7 +580,7 @@ class WZQMiniMaxH3MediaOutput:
     )
     FUNCTION = "unpack"
     CATEGORY = categories.MINIMAX_H3
-    DESCRIPTION = "可直连 wzq 素材，也可拆分 H3 素材包。直连素材优先覆盖同编号参考槽，视频帧按 24 FPS 输出。"
+    DESCRIPTION = "media_out 可连接 H3 Prompt 等节点的 media_in。直连素材优先覆盖同编号参考槽，视频帧按 24 FPS 输出。"
 
     def unpack(self, media_in=None, images=None, videos=None, audios=None):
         bundles = _media_list(media_in)
@@ -596,9 +598,14 @@ class WZQMiniMaxH3MediaOutput:
                 raise ValueError(f"MiniMax H3 最多支持 {len(slots)} 个参考{label}，当前为 {len(values)} 个")
             for slot, value in zip(slots, values):
                 if _has_media(value):
-                    by_slot[slot] = {"kind": _slot_kind(slot), "value": value}
+                    by_slot[slot] = {
+                        "slot": slot, "kind": _slot_kind(slot), "value": value,
+                        "name": "", "muted": False, "source": "media_output",
+                    }
         if len(direct_images) == 1 and _has_media(direct_images[0]):
-            by_slot.setdefault("first_frame", by_slot["ref_image_1"])
+            by_slot.setdefault("first_frame", {**by_slot["ref_image_1"], "slot": "first_frame"})
+        # Keep original VIDEO objects and trim metadata for downstream H3 nodes.
+        bundle["items"] = [by_slot[slot] for slot in MEDIA_SLOTS if slot in by_slot]
         images = tuple(_materialize_media(by_slot.get(slot)) for slot in IMAGE_SLOTS)
         videos = tuple(_materialize_media(by_slot.get(slot)) for slot in VIDEO_SLOTS)
         video_components = tuple(_video_components(video) for video in videos)
@@ -612,6 +619,7 @@ class WZQMiniMaxH3MediaOutput:
             for video, components in zip(videos, video_components)
         )
         return (
+            bundle,
             *images,
             *video_frames,
             *audios,
