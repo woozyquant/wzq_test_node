@@ -2,6 +2,15 @@
 
 ComfyUI 自定义节点集合。
 
+## wzq 素材
+
+重启 ComfyUI 并刷新页面，在 **WZQ → 加载器 → wzq 素材** 添加节点。点击空格可多选，也可以把文件拖到对应区域。点击已有素材可替换，× 只移除引用。工作流保存的是相对路径，迁移时请同时复制 `input` 下的对应文件。
+
+- 最多 9 张图片、10 段视频和 10 段独立音频。标准 `IMAGE`、`VIDEO`、`AUDIO` 按各自列表顺序逐项输出。空分支跳过执行，视频保留原声。
+- 双击已有图片打开原图预览，点击「区域选择」后自由框选或选择比例。关闭窗口时保存，点击「清除」再关闭可恢复整图。每个图片格单独保存选区，缩略图和输出同步裁剪，原文件保持不变。
+- 已安装 [WF-MAGI2](https://github.com/Work-Fisher/WF-MAGI2) 时，可将 **MAGI 素材** 同时连接到它的提示词编码和素材编码节点。单图作为首帧，多图全部作为参考。点击 `ref_1` 等编号可插入提示词，增删素材后请核对已有编号。
+- MAGI 原声开关只控制参考视频的音轨。MAGI 编码时由 WF-MAGI2 检查音视频时长，每段 2–30 秒，每类合计最多 60 秒。
+
 ## 人脸肤色匹配
 
 在 WZQ → 图像 中添加「人脸肤色匹配」，连接目标图和肤色参考图。旧工作流请移除原分割器连线并重新添加本节点。
@@ -202,7 +211,8 @@ conditioning、latent 或 VAE 输出。输出包括 `final_prompt`（`STRING`）
   `audio` 分别连接到同一编号的 `ref_video_N`、`ref_video_info_N`、`ref_video_audio_N`。
   不连接 `video_info` 时按24 FPS处理，可将 VHS 的 `force_rate` 设为24；VHS 的 `vae`
   保持不连接，以输出图像帧。
-- `MiniMax-H3 Media Output (WZQ)`：接受 `media_in`，拆分输出11路 `IMAGE`、
+- `MiniMax-H3 Media Output (WZQ)` 可直接连接「wzq 素材」的图像 → `images`、视频 → `videos`、独立音频 → `audios`。可只接需要的类型，也可三路全接。按上传顺序分别输出到 `ref_image_1–9`、`ref_video_1–3` 和 `ref_audio_1–3`，超过上限会提示。单图也会输出到空闲的 `first_frame`。
+  可选的 `media_in` 接收一个 H3 素材包，直连素材优先覆盖同编号参考槽，其余槽位保留。节点拆分输出11路 `IMAGE`、
   3路兼容内置 H3 节点的24 FPS视频帧 `IMAGE`、4路 `AUDIO`，并额外保留3路
   原始 `VIDEO` 和对应的3路视频音轨 `AUDIO`；在提示词面板中裁剪过的音频会按
   所选起止时间输出实际裁剪后的 waveform。

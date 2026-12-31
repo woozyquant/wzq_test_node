@@ -517,12 +517,50 @@ class WZQMiniMaxH3MediaInput:
         return (bundle,)
 
 
+def omit_empty_material_links(request):
+    """Skip empty WZQMaterials branches before ComfyUI propagates ExecutionBlocker."""
+    prompt = request.get("prompt", {})
+    for node in prompt.values():
+        if node.get("class_type") != "WZQMiniMaxH3MediaOutput":
+            continue
+        inputs = node.get("inputs", {})
+        for port, index, key in (("images", 1, "images"), ("videos", 2, "video"), ("audios", 3, "audio")):
+            link = inputs.get(port)
+            if not isinstance(link, list) or len(link) != 2 or link[1] != index:
+                continue
+            source = prompt.get(str(link[0]), {})
+            if source.get("class_type") != "WZQMaterials":
+                continue
+            try:
+                files = json.loads(source.get("inputs", {}).get("files", "{}"))
+            except (ValueError, TypeError):
+                continue
+            if len(inputs) > 1 and isinstance(files, dict) and files.get(key, []) in ([], ""):
+                # Only change this execution request, never the saved workflow.
+                # Leave one blocker when every connected input is empty.
+                del inputs[port]
+    return request
+
+
+def _media_list(value):
+    if value is None:
+        return []
+    return value if isinstance(value, (list, tuple)) else [value]
+
+
 class WZQMiniMaxH3MediaOutput:
     """Unpack an H3 media bundle into multiple typed media outputs."""
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {"media_in": (MEDIA_TYPE,)}}
+        return {"required": {}, "optional": {
+            "media_in": (MEDIA_TYPE,),
+            "images": ("IMAGE", {"tooltip": "按顺序填入 ref_image_1–9，单图也可用作首帧。"}),
+            "videos": ("VIDEO", {"tooltip": "按顺序填入 ref_video_1–3，保留视频文件和音轨。"}),
+            "audios": ("AUDIO", {"tooltip": "按顺序填入 ref_audio_1–3。"}),
+        }}
+
+    INPUT_IS_LIST = True
 
     RETURN_TYPES = (
         *("IMAGE" for _slot in IMAGE_SLOTS),
@@ -540,11 +578,27 @@ class WZQMiniMaxH3MediaOutput:
     )
     FUNCTION = "unpack"
     CATEGORY = categories.MINIMAX_H3
-    DESCRIPTION = "Unpacks H3 media; ref_video outputs are 24 fps IMAGE batches compatible with MiniMax H3 Reference to Video."
+    DESCRIPTION = "可直连 wzq 素材，也可拆分 H3 素材包。直连素材优先覆盖同编号参考槽，视频帧按 24 FPS 输出。"
 
-    def unpack(self, media_in):
-        bundle = _normalize_media_bundle(media_in)
+    def unpack(self, media_in=None, images=None, videos=None, audios=None):
+        bundles = _media_list(media_in)
+        if len(bundles) > 1:
+            raise ValueError("请将多个 H3 素材包通过 Media Input 串联后接入 media_in")
+        bundle = _normalize_media_bundle(bundles[0] if bundles else None)
         by_slot = {item["slot"]: item for item in bundle["items"]}
+        direct_images = _media_list(images)
+        for values, slots, label in (
+            (direct_images, IMAGE_SLOTS[2:], "图片"),
+            (_media_list(videos), VIDEO_SLOTS, "视频"),
+            (_media_list(audios), AUDIO_SLOTS[1:], "音频"),
+        ):
+            if len(values) > len(slots):
+                raise ValueError(f"MiniMax H3 最多支持 {len(slots)} 个参考{label}，当前为 {len(values)} 个")
+            for slot, value in zip(slots, values):
+                if _has_media(value):
+                    by_slot[slot] = {"kind": _slot_kind(slot), "value": value}
+        if len(direct_images) == 1 and _has_media(direct_images[0]):
+            by_slot.setdefault("first_frame", by_slot["ref_image_1"])
         images = tuple(_materialize_media(by_slot.get(slot)) for slot in IMAGE_SLOTS)
         videos = tuple(_materialize_media(by_slot.get(slot)) for slot in VIDEO_SLOTS)
         video_components = tuple(_video_components(video) for video in videos)

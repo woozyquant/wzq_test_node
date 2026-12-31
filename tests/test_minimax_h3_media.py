@@ -36,6 +36,52 @@ class MiniMaxH3MediaTests(unittest.TestCase):
         bundle, = self.input.pack(**kwargs)
         return dict(zip(self.output.RETURN_NAMES, self.output.unpack(bundle)))
 
+    def test_direct_material_lists(self):
+        ports = self.output.INPUT_TYPES()
+        self.assertFalse(ports["required"])
+        self.assertTrue(self.output.INPUT_IS_LIST)
+        self.assertEqual([v[0] for v in ports["optional"].values()],
+                         [h3.MEDIA_TYPE, "IMAGE", "VIDEO", "AUDIO"])
+        images = [torch.zeros(1, i + 1, 2, 3) for i in range(9)]
+        audio = [{"waveform": torch.zeros(1, 1, i + 10), "sample_rate": 48000} for i in range(3)]
+        videos = [VideoFromComponents(VideoComponents(
+            images=torch.zeros(30, 2, 2, 3), frame_rate=Fraction(30), audio=audio[1]))]
+        result = dict(zip(self.output.RETURN_NAMES, self.output.unpack(
+            images=images, videos=videos, audios=audio)))
+        for i, value in enumerate(images, 1):
+            self.assertIs(result[f"ref_image_{i}"], value)
+        for i, value in enumerate(audio, 1):
+            self.assertIs(result[f"ref_audio_{i}"], value)
+        self.assertIsNone(result["first_frame"])
+        self.assertIsNone(result["hybrid_audio"])
+        self.assertIs(result["ref_video_file_1"], videos[0])
+        self.assertEqual(result["ref_video_1"].shape[0], 24)
+        self.assertIs(result["ref_video_audio_1"], audio[1])
+        self.assertIsNone(result["ref_video_2"])
+
+    def test_direct_image_and_bundle_priority(self):
+        image, old = torch.ones(1, 2, 2, 3), torch.zeros(1, 2, 2, 3)
+        bundle, = self.input.pack(first_frame=old, ref_image_1=old, ref_image_2=old)
+        result = dict(zip(self.output.RETURN_NAMES, self.output.unpack([bundle], images=[image])))
+        self.assertIs(result["first_frame"], old)
+        self.assertIs(result["ref_image_1"], image)
+        self.assertIs(result["ref_image_2"], old)
+        self.assertIs(self.output.unpack(images=[image])[0], image)
+        for key, count in (("images", 10), ("videos", 4), ("audios", 4)):
+            with self.assertRaisesRegex(ValueError, "MiniMax H3"):
+                self.output.unpack(**{key: [image] * count})
+
+    def test_empty_branches_only_skipped_for_h3(self):
+        links = {"images":["1", 1], "videos":["1", 2], "audios":["1", 3]}
+        prompt = {
+            "1": {"class_type":"WZQMaterials", "inputs":{"files":'{"images":["a.jpg"]}'}},
+            "2": {"class_type":"WZQMiniMaxH3MediaOutput", "inputs":links.copy()},
+            "3": {"class_type":"Other", "inputs":links.copy()},
+        }
+        h3.omit_empty_material_links({"prompt":prompt})
+        self.assertEqual(prompt["2"]["inputs"], {"images":["1", 1]})
+        self.assertEqual(prompt["3"]["inputs"], links)
+
     def test_reference_sockets_accept_vhs_frames_and_native_video(self):
         optional = self.input.INPUT_TYPES()["optional"]
         for index in range(1, 4):

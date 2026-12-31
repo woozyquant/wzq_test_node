@@ -173,24 +173,21 @@ class MyLocalLoraOnlyGallery:
             }
         }
 
-    RETURN_TYPES = (ANY111,)
-    RETURN_NAMES = ("loraName",)
+    RETURN_TYPES = (ANY111, "STRING")
+    RETURN_NAMES = ("loraName", "prompt")
 
     FUNCTION = "load_loras"
     CATEGORY = categories.LORA
     OUTPUT_NODE = True
-    DESCRIPTION = "本地 LoRA 图库面板：浏览并勾选本地 LoRA，输出所选 LoRA 的名称。"
-    OUTPUT_TOOLTIPS = ("所选 LoRA 的文件名。",)
+    DESCRIPTION = "本地 LoRA 图库面板：浏览并勾选本地 LoRA，输出所选 LoRA 的名称和自定义提示词。"
+    OUTPUT_TOOLTIPS = ("所选 LoRA 的文件名。", "所选 LoRA 的自定义提示词。")
 
     def load_loras(self, unique_id, selection_data="[]", **kwargs):
         try:
             lora_configs = json.loads(selection_data)
-        except:
+        except (TypeError, json.JSONDecodeError):
             lora_configs = []
-        lora_name = ""
-        for config in lora_configs:
-            if not config.get('on', True) or not config.get('lora'):
-                continue
-            lora_name = config['lora']
-        return (lora_name,)
-
+        for config in reversed(lora_configs):
+            if config.get("on", True) and config.get("lora"):
+                return config["lora"], config.get("prompt", "")
+        return "", ""

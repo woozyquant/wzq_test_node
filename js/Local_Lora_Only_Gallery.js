@@ -63,13 +63,15 @@ const LocalLoraOnlyGalleryNode = {
     async updateMetadata(lora_name, data) {
         try {
             const body = { lora_name, ...data };
-            await api.fetchApi("/wzq/localloragallery/update_metadata", {
+            const response = await api.fetchApi("/wzq/localloragallery/update_metadata", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(body),
             });
+            return response.ok;
         } catch(e) {
             console.error("LocalLoraGallery: Failed to update metadata", e);
+            return false;
         }
     },
 
@@ -94,6 +96,9 @@ const LocalLoraOnlyGalleryNode = {
         nodeType.prototype.onConfigure = function () {
             onConfigure?.apply(this, arguments);
             this.isDeserialized = true;
+            if (this.outputs.length === 1 && nodeData.output_name?.[1] === "prompt") {
+                this.addOutput("prompt", "STRING");
+            }
         };
 
         const onNodeCreated = nodeType.prototype.onNodeCreated;
@@ -158,24 +163,50 @@ const LocalLoraOnlyGalleryNode = {
             widgetContainer.innerHTML = `
                 <style>
                     /* --- General Styles --- */
-                    #${uniqueId} .locallora-container { display: flex; flex-direction: column; height: 100%; font-family: sans-serif; overflow: hidden; }
-                    #${uniqueId} .locallora-selected-list { flex-shrink: 0; padding: 5px; background-color: #22222200; max-height: 100%; }
-                    #${uniqueId} .locallora-controls { display: flex; flex-direction: column; padding: 5px; gap: 5px; flex-shrink: 0; }
-                    #${uniqueId} .locallora-controls-row { display: flex; gap: 10px; align-items: center; }
-                    #${uniqueId} .locallora-gallery { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; background-color: #1a1a1a; padding: 5px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; align-content: start; }
-                    
-                    /* --- Lora Card --- */
-                    #${uniqueId} .locallora-lora-card { cursor: pointer; border: 3px solid transparent; border-radius: 8px; background-color: var(--comfy-input-bg); transition: border-color 0.2s; display: flex; flex-direction: column; position: relative; }
-                    #${uniqueId} .locallora-lora-card.selected-edit { border-color: #FFD700; box-shadow: 0 0 10px #FFD700; }
-                    #${uniqueId} .locallora-lora-card.selected-flow { border-color: #00FFC9; }
-                    #${uniqueId} .locallora-media-container { width: 100%; height: 150px; background-color: #111; border-top-left-radius: 5px; border-top-right-radius: 5px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
-                    #${uniqueId} .locallora-media-container img, #${uniqueId} .locallora-media-container video { width: 100%; height: 100%; object-fit: cover; }
-                    #${uniqueId} .locallora-lora-card-info { padding: 4px; flex-grow: 1; display: flex; flex-direction: column; }
-                    #${uniqueId} .locallora-lora-card p { font-size: 11px; margin: 0; word-break: break-all; text-align: center; color: var(--node-text-color); }
-                    #${uniqueId} .lora-card-triggers { font-size: 10px; color: #a5a5a5; padding: 2px 4px; margin-top: 2px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 14px; }
-                    #${uniqueId} .lora-card-tags { display: flex; flex-wrap: wrap; gap: 3px; margin-top: auto; padding-top: 4px; }
-                    #${uniqueId} .lora-card-tags .tag { background-color: #006699; color: #fff; padding: 1px 4px; font-size: 10px; border-radius: 3px; cursor: pointer; }
-                    #${uniqueId} .lora-card-tags .tag:hover { background-color: #0088CC; }
+                    #${uniqueId} .locallora-container {
+                        --accent: #83d6bf; --edge: #47494d; --surface: #252629;
+                        display: flex; flex-direction: column; height: 100%; overflow: hidden;
+                        font: 12px/1.45 "Segoe UI", "Microsoft YaHei UI", sans-serif; color: #e2e4e7;
+                    }
+                    #${uniqueId} :where(button, input[type=text], select, textarea, .locallora-multiselect-tag-display) {
+                        box-sizing: border-box; min-width: 0; height: 30px; padding: 0 9px; border-radius: 6px;
+                        border: 1px solid var(--edge); background: var(--surface); color: inherit; font: inherit;
+                    }
+                    #${uniqueId} :is(button, select) { cursor: pointer; white-space: nowrap; }
+                    #${uniqueId} button:hover:not(:disabled), #${uniqueId} select:hover { background: #3a3d40; border-color: #686c70; }
+                    #${uniqueId} button:disabled { opacity: .48; cursor: default; }
+                    #${uniqueId} :is(button, input, select, textarea):focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+                    #${uniqueId} .locallora-selected-list { flex: none; margin: 0 5px; padding: 7px 10px; background: #202124; border: 1px solid var(--edge); border-radius: 9px; }
+                    #${uniqueId} .locallora-controls { display: flex; flex-direction: column; padding: 9px 5px; gap: 7px; flex: none; }
+                    #${uniqueId} .locallora-controls-row { display: flex; gap: 6px; align-items: center; }
+                    #${uniqueId} .prompt-lora { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #abb0b8; }
+                    #${uniqueId} .prompt-input { display: block; width: 100%; resize: vertical; user-select: text; height: 46px; min-height: 36px; max-height: 145px; padding: 6px 8px; margin-top: 5px; border-color: #383b40; background: #191b1e; font-size: 13px; outline: none; }
+                    #${uniqueId} .locallora-selected-list:focus-within { border-color: var(--accent); }
+                    #${uniqueId} .save-prompt { color: var(--accent); background: #243c36; border-color: #38574f; height: 26px; }
+                    #${uniqueId} .toggle-gallery-btn { height: 26px; background: transparent; color: #c2c6cb; }
+                    #${uniqueId} .search-input { flex: 1.5 1 0; }
+                    #${uniqueId} .folder-filter-select { flex: 1 1 0; }
+                    #${uniqueId} .sort-order-select { width: 102px; }
+                    #${uniqueId} .more-btn[aria-expanded=true] { color: var(--accent); border-color: #598377; }
+                    #${uniqueId} .more-row[hidden] { display: none; }
+                    #${uniqueId} .locallora-gallery { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 1px 5px 5px; display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 8px; align-content: start; }
+                    #${uniqueId} .locallora-lora-card { min-width: 0; cursor: pointer; border: 1px solid #414246; border-radius: 8px; background: #222326; display: flex; flex-direction: column; position: relative; }
+                    #${uniqueId} .locallora-lora-card:hover { border-color: #777c81; }
+                    #${uniqueId} .locallora-lora-card.selected-flow { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+                    #${uniqueId} .selected-flow:not(:hover)::after { content: '✓'; position: absolute; top: 7px; right: 7px; width: 18px; line-height: 18px; text-align: center; color: #172622; background: var(--accent); border-radius: 50%; font-weight: bold; }
+                    #${uniqueId} .locallora-lora-card.selected-edit { border-color: #e7b369; }
+                    #${uniqueId} .locallora-media-container { height: 142px; background: #191a1c; border-radius: 7px 7px 0 0; overflow: hidden; display: grid; place-items: center; }
+                    #${uniqueId} .locallora-media-container:empty { height: 58px; color: #858a92; background: linear-gradient(135deg,#292b30,#1c1e21); }
+                    #${uniqueId} .locallora-media-container:empty::after { content: '暂无预览'; font-size: 11px; }
+                    #${uniqueId} .locallora-media-container :is(img,video) { width: 100%; height: 142px; object-fit: cover; }
+                    #${uniqueId} .locallora-lora-card-info { padding: 7px 8px; flex-grow: 1; display: flex; flex-direction: column; gap: 4px; }
+                    #${uniqueId} .locallora-lora-card p { margin: 0; overflow-wrap: anywhere; font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+                    #${uniqueId} .lora-card-triggers { font-size: 11px; color: #a5a9af; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                    #${uniqueId} :is(.lora-card-triggers,.lora-card-tags):empty { display: none; }
+                    #${uniqueId} .lora-card-tags { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
+                    #${uniqueId} .locallora-lora-card-info .lora-card-tags { max-height: 39px; overflow-y: auto; scrollbar-width: thin; }
+                    #${uniqueId} .lora-card-tags .tag { background: #313e40; color: #aad3ce; padding: 1px 5px; font-size: 11px; border-radius: 4px; cursor: pointer; overflow-wrap: anywhere; }
+                    #${uniqueId} .lora-card-tags .tag:hover { background: #446264; }
 
                     /* --- Card Buttons (Edit, Link, Sync) --- */
                     #${uniqueId} .card-btn {
@@ -204,101 +235,93 @@ const LocalLoraOnlyGalleryNode = {
                     #${uniqueId} .locallora-metadata-editor.visible { display: flex; }
                     #${uniqueId} .tag-editor-list .tag .remove-tag { margin-left: 4px; color: #fdd; cursor: pointer; font-weight: bold; }
                     
-                    /* --- Selected List Item --- */
-                    #${uniqueId} .locallora-lora-item { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; cursor: grab; user-select: none; }
-                    #${uniqueId} .locallora-lora-item .lora-name { flex-grow: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
-                    #${uniqueId} .locallora-lora-item input[type=number] { width: 60px; background-color: #333; border: 1px solid #555; border-radius: 4px; color: #ccc; }
-                    #${uniqueId} .locallora-lora-item .lora-label { font-size: 10px; color: var(--node-text-color); }
-                    #${uniqueId} .locallora-lora-item .remove-lora-btn { background: #555; color: #fff; border: none; border-radius: 10%; text-align: center; cursor: pointer; margin-left: auto; flex-shrink: 0; }
-                    #${uniqueId} .locallora-lora-item .remove-lora-btn:hover { background: #ff4444; }
-                    #${uniqueId} .locallora-lora-item.dragging { opacity: 0.5; background: #555; }
-                    #${uniqueId} .locallora-lora-item.drag-over { border-top: 2px solid #4A90E2; }
-                    
-                    /* --- Controls & Inputs --- */
-                    #${uniqueId} .locallora-controls-row input[type=text], #${uniqueId} .locallora-controls-row select { background: #222; color: #ccc; border: 1px solid #555; padding: 4px; border-radius: 4px; }
-                    #${uniqueId} .tag-filter-mode-btn { padding: 4px 8px; background-color: #555; color: #fff; border: 1px solid #666; border-radius: 4px; cursor: pointer; flex-shrink: 0; }
-                    #${uniqueId} .tag-filter-mode-btn:hover { background-color: #666; }
-                    #${uniqueId} .tag-filter-input-wrapper { display: flex; flex-grow: 1; position: relative; align-items: center; }
-                    #${uniqueId} .tag-filter-input-wrapper input { flex-grow: 1; }
-                    #${uniqueId} .clear-tag-filter-btn { background: none; border: none; color: #ccc; cursor: pointer; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: none; }
+                    #${uniqueId} .tag-filter-input-wrapper { display: flex; flex: 1; min-width: 0; position: relative; }
+                    #${uniqueId} .tag-filter-input-wrapper input { width: 100%; padding-right: 25px; }
+                    #${uniqueId} .clear-tag-filter-btn { background: none; border: none; position: absolute; right: 0; display: none; }
                     #${uniqueId} .tag-filter-input-wrapper input:not(:placeholder-shown) + .clear-tag-filter-btn { display: block; }
-                    
-                    /* --- Multi-Select Dropdown --- */
-                    #${uniqueId} .locallora-multiselect-tag { position: relative; flex-grow: 1; }
-                    #${uniqueId} .locallora-multiselect-tag-display { background-color: #333; color: #ccc; border: 1px solid #555; border-radius: 4px; padding: 4px; font-size: 10px; height: 23px; cursor: pointer; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+                    #${uniqueId} .locallora-multiselect-tag { position: relative; }
+                    #${uniqueId} .locallora-multiselect-tag-display { padding-right: 23px; cursor: pointer; display: flex; align-items: center; }
+                    #${uniqueId} .load-preset-btn { max-width: 90px; text-overflow: ellipsis; overflow: hidden; }
                     #${uniqueId} .locallora-multiselect-arrow { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); transition: transform 0.2s ease-in-out; font-size: 10px; pointer-events: none; }
                     #${uniqueId} .locallora-multiselect-arrow.open { transform: translateY(-50%) rotate(180deg); }
-                    #${uniqueId} .locallora-multiselect-tag-dropdown { display: none; position: absolute; top: 100%; left: 0; right: 0; background-color: #222; border: 1px solid #555; border-top: none; max-height: 200px; overflow-y: auto; z-index: 10; }
-                    #${uniqueId} .locallora-multiselect-tag-dropdown label { display: block; padding: 0px 0px; cursor: pointer; font-size: 12px; color: #ccc; }
+                    #${uniqueId} .locallora-multiselect-tag-dropdown { display: none; position: absolute; top: 100%; right: 0; width: 230px; background-color: #222; border: 1px solid #555; border-top: none; max-height: 200px; overflow-y: auto; z-index: 20; }
+                    #${uniqueId} .locallora-multiselect-tag-dropdown label { display: block; padding: 4px 8px; overflow-wrap: anywhere; cursor: pointer; font-size: 12px; color: #ccc; }
                     #${uniqueId} .locallora-multiselect-tag-dropdown label:hover { background-color: #444; }
 
                     /* --- Presets --- */
                     #${uniqueId} .locallora-preset-container { position: relative; display: inline-block; margin-bottom: 0px; }
-                    #${uniqueId} .preset-dropdown { display: none; position: absolute; background-color: #222; min-width: 160px; box-shadow: 0px 8px 16px 0px rgba(0,0,0,0.2); z-index: 10; border: 1px solid #555; right: 0; }
+                    #${uniqueId} .preset-dropdown { display: none; position: absolute; background-color: #222; min-width: 160px; box-shadow: 0px 8px 16px 0px rgba(0,0,0,0.2); z-index: 20; border: 1px solid #555; right: 0; max-height: 180px; overflow: auto; }
                     #${uniqueId} .preset-dropdown a { color: #ccc; padding: 8px 12px; text-decoration: none; display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
                     #${uniqueId} .preset-dropdown a:hover { background-color: #444; }
                     #${uniqueId} .delete-preset-btn { color: #ff6666; cursor: pointer; font-weight: bold; padding-left: 10px; }
                     #${uniqueId} .delete-preset-btn:hover { color: #ff0000; }
                     
                     /* Misc */
-                    #${uniqueId} .locallora-container.gallery-collapsed .locallora-gallery { display: none; }
+                    #${uniqueId} .locallora-container.gallery-collapsed :is(.locallora-gallery,.locallora-controls) { display: none; }
                 </style>
                 <div id="${uniqueId}" style="height: 100%;">
                     <div class="locallora-container">
-                        <div class="locallora-selected-list"></div>
+                        <div class="locallora-selected-list">
+                            <div class="locallora-controls-row">
+                                <strong>Prompt</strong>
+                                <span class="prompt-lora">请先选择 LoRA</span>
+                                <button type="button" class="save-prompt" title="保存到当前 LoRA（Ctrl + Enter）" disabled>保存到 LoRA</button>
+                                <button class="toggle-gallery-btn">收起图库</button>
+                            </div>
+                            <textarea class="prompt-input" rows="2" disabled aria-label="Prompt" placeholder="选择 LoRA 后输入提示词"></textarea>
+                        </div>
                         <div class="locallora-controls">
                             <div class="locallora-controls-row">
-                                <button class="toggle-all-btn">Toggle All</button>
-                                <input type="text" class="search-input" placeholder="Filter by Name..." style="flex-grow: 1;">
-                                <button class="save-preset-btn" title="Save current stack as preset">Save Preset</button>
-                                <div class="locallora-preset-container">
-                                    <button class="load-preset-btn">Load Preset ▼</button>
-                                    <div class="preset-dropdown"></div>
-                                </div>
-                                <button class="clear-all-btn" title="Clear all selected LoRAs">Clear All</button>
+                                <input type="text" class="search-input" placeholder="搜索 LoRA 名称…" aria-label="搜索 LoRA">
+                                <select class="folder-filter-select" title="选择文件夹">
+                                    <option value="">全部文件夹</option>
+                                </select>
+                                <select class="sort-order-select" title="排序方式">
+                                    <option value="name">名称 A–Z</option>
+                                    <option value="date_desc">最新优先</option>
+                                    <option value="date_asc">最早优先</option>
+                                </select>
+                                <button class="more-btn" aria-expanded="false" title="标签筛选、预设和选择操作">更多 ▾</button>
                             </div>
-                            
                             <div class="locallora-metadata-editor">
                                 <div class="locallora-controls-row">
-                                    <label style="font-size:12px;">Edit Tags (<span class="selected-count">0</span>):</label>
+                                    <label style="font-size:12px;">标签 (<span class="selected-count">0</span>):</label>
                                     <div class="tag-editor-list lora-card-tags" style="flex-grow:1;"></div>
-                                    <input type="text" class="tag-editor-input" placeholder="Add tag..." style="width: 100px;">
+                                    <input type="text" class="tag-editor-input" placeholder="添加标签" style="width: 100px;">
                                 </div>
                                 <div class="locallora-controls-row trigger-editor-row" style="display:none;">
-                                    <label style="font-size:12px;">Triggers:</label>
-                                    <input type="text" class="trigger-editor-input" placeholder="Enter trigger words..." style="flex-grow: 1;">
+                                    <label style="font-size:12px;">触发词</label>
+                                    <input type="text" class="trigger-editor-input" placeholder="输入触发词，回车保存" style="flex-grow: 1;">
                                 </div>
                                 <div class="locallora-controls-row url-editor-row" style="display:none;">
-                                    <label style="font-size:12px;">URL:</label>
-                                    <input type="text" class="url-editor-input" placeholder="Enter download URL..." style="flex-grow: 1;">
+                                    <label style="font-size:12px;">链接</label>
+                                    <input type="text" class="url-editor-input" placeholder="输入下载链接，回车保存" style="flex-grow: 1;">
                                 </div>
                             </div>
 
-                            <div class="locallora-controls-row" style="flex-wrap: wrap;">
-                                <button class="tag-filter-mode-btn" title="Click to switch filter mode">OR</button>
+                            <div class="locallora-controls-row more-row" hidden>
+                                <button class="tag-filter-mode-btn" title="切换匹配任一或全部标签">OR</button>
                                 <div class="tag-filter-input-wrapper">
-                                    <input type="text" class="tag-filter-input" placeholder="Filter by Tag...">
-                                    <button class="clear-tag-filter-btn" title="Clear Tag Filter">✖</button>
+                                    <input type="text" class="tag-filter-input" placeholder="按标签筛选">
+                                    <button class="clear-tag-filter-btn" title="清除标签筛选">✖</button>
                                 </div>
                                 <div class="locallora-multiselect-tag">
                                     <div class="locallora-multiselect-tag-display">
-                                        Select Tags
+                                        选择标签
                                         <span class="locallora-multiselect-arrow">▼</span>
                                     </div>
                                     <div class="locallora-multiselect-tag-dropdown"></div>
                                 </div>
-                                <select class="folder-filter-select" style="max-width: 150px;">
-                                    <option value="">All Folders</option>
-                                </select>
-                                <select class="sort-order-select" title="Sort by name or LoRA file modification date" style="max-width: 160px;">
-                                    <option value="name">Name (A–Z)</option>
-                                    <option value="date_desc">File Date (Newest)</option>
-                                    <option value="date_asc">File Date (Oldest)</option>
-                                </select>
-                                <button class="toggle-gallery-btn" title="Toggle Gallery" style="margin-left: auto; flex-shrink: 0;">Hide Gallery</button>
+                                <button class="save-preset-btn">保存预设</button>
+                                <div class="locallora-preset-container">
+                                    <button class="load-preset-btn">载入预设 ▾</button>
+                                    <div class="preset-dropdown"></div>
+                                </div>
+                                <button class="toggle-all-btn">停用</button>
+                                <button class="clear-all-btn">清空</button>
                             </div>
                         </div>
-                        <div class="locallora-gallery"><p>Loading LoRAs...</p></div>
+                        <div class="locallora-gallery"><p>正在加载…</p></div>
                     </div>
                 </div>
             `;
@@ -328,6 +351,17 @@ const LocalLoraOnlyGalleryNode = {
             const loadPresetBtn = widgetContainer.querySelector(".load-preset-btn");
             const presetDropdown = widgetContainer.querySelector(".preset-dropdown");
 
+            const moreBtn = widgetContainer.querySelector(".more-btn");
+            const moreRow = widgetContainer.querySelector(".more-row");
+            const toggleSelection = widgetContainer.querySelector(".toggle-all-btn");
+            const clearSelection = widgetContainer.querySelector(".clear-all-btn");
+            const setMoreOpen = (open) => {
+                moreRow.hidden = !open;
+                moreBtn.setAttribute("aria-expanded", String(open));
+                moreBtn.textContent = open ? "收起 ▴" : tagFilterInput.value ? "已筛选 ▾" : "更多 ▾";
+            };
+            moreBtn.addEventListener("click", () => setMoreOpen(moreRow.hidden));
+
             const saveStateAndFetch = () => {
                 const stateToSave = {
                     filter_tag: tagFilterInput.value,
@@ -340,8 +374,8 @@ const LocalLoraOnlyGalleryNode = {
             };
 
             const updatePresetButtonText = (presetName = null) => {
-                loadPresetBtn.textContent = presetName ? `Preset: ${presetName} ▼` : "Load Preset ▼";
-                loadPresetBtn.title = presetName ? `Current Preset: ${presetName}` : "Load a saved preset";
+                loadPresetBtn.textContent = presetName ? `${presetName} ▾` : "载入预设 ▾";
+                loadPresetBtn.title = presetName ? `当前预设 ${presetName}` : "载入预设";
             };
 
             galleryEl.addEventListener('scroll', () => {
@@ -366,13 +400,55 @@ const LocalLoraOnlyGalleryNode = {
                 });
             };
             
-            let draggedIndex = -1;
-
+            const promptInput = selectedListEl.querySelector(".prompt-input");
+            const promptName = selectedListEl.querySelector(".prompt-lora");
+            const savePrompt = selectedListEl.querySelector(".save-prompt");
+            const shortName = name => name.split(/[\\/]/).pop().replace(/\.safetensors$/i, "");
+            const selectedLora = () => this.loraData.findLast(item => item.on !== false && item.lora);
             const renderSelectedList = () => {
-
-                
+                const item = selectedLora();
+                const name = item?.lora || this.loraData.at(-1)?.lora;
+                promptName.textContent = name ? shortName(name) + (item ? "" : "（已停用）") : "请先选择 LoRA";
+                promptName.title = name || "";
+                promptInput.placeholder = item ? "输入自定义提示词…" : "选择并启用 LoRA 后输入提示词";
+                toggleSelection.textContent = item ? "停用" : "启用";
+                toggleSelection.disabled = clearSelection.disabled = savePresetBtn.disabled = !name;
+                promptInput.disabled = savePrompt.disabled = !item;
+                promptInput.value = item?.prompt || "";
+                savePrompt.textContent = "保存到 LoRA";
             };
-            
+
+            promptInput.addEventListener("input", () => {
+                const item = selectedLora();
+                if (!item) return;
+                item.prompt = promptInput.value;
+                savePrompt.textContent = "保存到 LoRA";
+                selectionWidget.value = JSON.stringify(this.loraData);
+                this.setProperty("selection_data", selectionWidget.value);
+            });
+            promptInput.addEventListener("change", updateSelection);
+            promptInput.addEventListener("keydown", (e) => {
+                e.stopPropagation();
+                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    savePrompt.click();
+                }
+            });
+            savePrompt.addEventListener("click", async () => {
+                const item = selectedLora();
+                if (!item) return;
+                const prompt = promptInput.value;
+                savePrompt.disabled = true;
+                const saved = await LocalLoraOnlyGalleryNode.updateMetadata(item.lora, { prompt });
+                if (saved) {
+                    const entry = this.availableLoras.find(lora => lora.name === item.lora);
+                    if (entry) entry.prompt = prompt;
+                }
+                if (item !== selectedLora()) return;
+                savePrompt.disabled = false;
+                if (promptInput.value === prompt) savePrompt.textContent = saved ? "已保存" : "保存失败，重试";
+            });
+
             const showLoraInfo = async (loraName) => {
                 if (!loraName) {
                     alert("No LoRA selected!");
@@ -432,13 +508,12 @@ const LocalLoraOnlyGalleryNode = {
                         } else if (preview_type === 'image' && preview_url) {
                             mediaContainer.innerHTML = `<img src="${getCachedMediaUrl(preview_url)}">`;
                         } else {
-                            const empty_lora_image = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-                            mediaContainer.innerHTML = `<img src="${empty_lora_image}">`;
+                            mediaContainer.replaceChildren();
                         }
 
                         const triggerEl = card.querySelector('.lora-card-triggers');
                         if(triggerEl) {
-                           triggerEl.textContent = trigger_words || 'No triggers';
+                           triggerEl.textContent = trigger_words || '';
                            triggerEl.title = trigger_words || '';
                         }
                         card.dataset.triggerWords = trigger_words || '';
@@ -452,7 +527,7 @@ const LocalLoraOnlyGalleryNode = {
                             linkBtn.href = download_url;
                             linkBtn.target = '_blank';
                             linkBtn.className = 'card-btn lora-card-link-btn';
-                            linkBtn.title = 'Open download page';
+                            linkBtn.title = '打开下载页';
                             linkBtn.innerHTML = '🔗';
                             linkBtn.addEventListener('click', e => e.stopPropagation());
                             card.prepend(linkBtn);
@@ -492,32 +567,33 @@ const LocalLoraOnlyGalleryNode = {
                     card.title = lora.name;
 
                     let mediaHTML = '';
-                    const empty_lora_image = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
                     const previewUrl = lora.preview_url;
 
                     if (lora.preview_type === 'video' && previewUrl) {
                         mediaHTML = `<video muted loop playsinline preload="metadata" src="${getCachedMediaUrl(previewUrl)}"></video>`;
-                    } else {
-                        mediaHTML = `<img src="${getCachedMediaUrl(previewUrl || empty_lora_image)}" loading="lazy">`;
+                    } else if (previewUrl) {
+                        mediaHTML = `<img src="${getCachedMediaUrl(previewUrl)}" loading="lazy">`;
                     }
                     
-                    const linkBtnHTML = lora.download_url ? `<a href="${lora.download_url}" target="_blank" class="card-btn lora-card-link-btn" title="Open download page">🔗</a>` : '';
+                    const linkBtnHTML = lora.download_url ? `<a href="${lora.download_url}" target="_blank" class="card-btn lora-card-link-btn" title="打开下载页">🔗</a>` : '';
 
                     card.innerHTML = `
-                        <div class="card-btn sync-civitai-btn" title="Sync with Civitai">☁️</div>
+                        <div class="card-btn sync-civitai-btn" title="从 Civitai 同步">☁️</div>
                         ${linkBtnHTML}
                         <div class="locallora-media-container">${mediaHTML}</div>
                         <div class="locallora-lora-card-info">
-                            <p>${lora.name}</p>
-                            <div class="lora-card-triggers" title="${lora.trigger_words}">${lora.trigger_words || 'No triggers'}</div>
+                            <p></p>
+                            <div class="lora-card-triggers"></div>
                             <div class="lora-card-tags"></div>
                         </div>
                         <div class="card-btn edit-tags-btn">✏️</div>
                     `;
 
-                    if (lora.preview_type !== 'video') {
-                        card.querySelector("img").onerror = (e) => { e.target.src = empty_lora_image; };
-                    }
+                    card.querySelector("p").textContent = shortName(lora.name);
+                    const triggers = card.querySelector(".lora-card-triggers");
+                    triggers.title = triggers.textContent = lora.trigger_words || "";
+                    const media = card.querySelector("img, video");
+                    if (media) media.onerror = () => media.remove();
                     galleryEl.appendChild(card);
                     
                     card.querySelector(".lora-card-link-btn")?.addEventListener("click", e => e.stopPropagation());
@@ -550,7 +626,7 @@ const LocalLoraOnlyGalleryNode = {
                         });
                         const flowstate = card.classList.toggle("selected-flow");
                         if(flowstate){
-                           this.loraData.push({ on: true, lora: loraName, strength: 1.0, strength_clip: 1.0, use_trigger: true });
+                           this.loraData.push({ on: true, lora: loraName, prompt: lora.prompt || "", strength: 1.0, strength_clip: 1.0, use_trigger: true });
                         }
                         
                         renderSelectedList();
@@ -561,7 +637,7 @@ const LocalLoraOnlyGalleryNode = {
                     card.addEventListener("dblclick", () => {
                         const loraName = card.dataset.loraName;
                         this.loraData = [];
-                        this.loraData.push({ on: true, lora: loraName, strength: 1.0, strength_clip: 1.0, use_trigger: true });
+                        this.loraData.push({ on: true, lora: loraName, prompt: lora.prompt || "", strength: 1.0, strength_clip: 1.0, use_trigger: true });
                         renderSelectedList();
                         updateSelection();
                         updatePresetButtonText(null);                       
@@ -615,7 +691,7 @@ const LocalLoraOnlyGalleryNode = {
             };
             
             let refreshPending = false;
-            const fetchAndRender = async (append = false) => {
+            const fetchAndRender = async (append = false, folder = folderFilterSelect.value) => {
                 if (this.isLoading) {
                     if (!append) refreshPending = true;
                     return;
@@ -629,7 +705,7 @@ const LocalLoraOnlyGalleryNode = {
                     this, 
                     tagFilterInput.value, 
                     tagFilterModeBtn.textContent, 
-                    folderFilterSelect.value, 
+                    folder,
                     pageToFetch, 
                     this.loraData.map(item => item.lora),
                     currentSearchTerm,
@@ -647,7 +723,8 @@ const LocalLoraOnlyGalleryNode = {
                     this.availableLoras.push(...(loras || []).filter(l => !existingNames.has(l.name)));
                 } else {
                     this.availableLoras = loras || [];
-                    if (!foldersRendered && folders && folders.length > 0) renderFolders(folders);
+                    if (!foldersRendered && folders && folders.length > 0) renderFolders(folders, folder);
+                    if (folder && !folderFilterSelect.value && folders?.length) return fetchAndRender(false, "");
                     galleryEl.scrollTop = 0;
                 }
                 renderGallery(append);
@@ -665,11 +742,13 @@ const LocalLoraOnlyGalleryNode = {
                     const data = await response.json();
                     multiSelectTagDropdown.innerHTML = '';
                     if (data.tags) {
+                        const selectedTags = new Set(tagFilterInput.value.split(","));
                         data.tags.forEach(tag => {
                             const label = document.createElement('label');
                             const checkbox = document.createElement('input');
                             checkbox.type = 'checkbox';
                             checkbox.value = tag;
+                            checkbox.checked = selectedTags.has(tag);
                             checkbox.addEventListener('change', handleTagSelectionChange);
                             label.append(checkbox, ` ${tag}`);
                             multiSelectTagDropdown.appendChild(label);
@@ -679,10 +758,9 @@ const LocalLoraOnlyGalleryNode = {
             };
 
             let foldersRendered = false;
-            const renderFolders = (folders) => {
+            const renderFolders = (folders, currentVal) => {
                 if (foldersRendered) return;
-                const currentVal = folderFilterSelect.value;
-                folderFilterSelect.innerHTML = `<option value="">All Folders</option>`;
+                folderFilterSelect.innerHTML = `<option value="">全部文件夹</option>`;
                 folders.forEach(folder => {
                     const option = document.createElement('option');
                     option.value = folder;
@@ -711,7 +789,7 @@ const LocalLoraOnlyGalleryNode = {
                     deleteBtn.onclick = async (e) => {
                         e.stopPropagation();
                         e.preventDefault();
-                        if (confirm(`Are you sure you want to delete preset "${name}"?`)) {
+                        if (confirm(`删除预设“${name}”？`)) {
                             const res = await api.fetchApi("/wzq/localloragallery/delete_preset", {
                                 method: "POST", headers: { "Content-Type": "application/json" },
                                 body: JSON.stringify({ name }),
@@ -831,7 +909,8 @@ const LocalLoraOnlyGalleryNode = {
                     tagEl.addEventListener("click", (e) => {
                         e.stopPropagation();
                         tagFilterInput.value = tag;
-                        fetchAndRender();
+                        setMoreOpen(true);
+                        saveStateAndFetch();
                     });
                     tagContainer.appendChild(tagEl);
                 });
@@ -875,6 +954,7 @@ const LocalLoraOnlyGalleryNode = {
                 if (widget) widget.value = selectionJson;
 
                 tagFilterInput.value = initialState.filter_tag;
+                setMoreOpen(Boolean(tagFilterInput.value));
                 sortOrderSelect.value = initialState.sort_order;
                 if (initialState.filter_mode === "AND") {
                     tagFilterModeBtn.textContent = "AND";
@@ -884,40 +964,19 @@ const LocalLoraOnlyGalleryNode = {
                     tagFilterModeBtn.style.backgroundColor = "#555";
                 }
                 
-                await loadAllTags();
-                await loadPresets();
-                await fetchAndRender(); 
-
-                let needs_refetch = false;
-                if (initialState.filter_folder && folderFilterSelect.querySelector(`option[value="${initialState.filter_folder}"]`)) {
-                    if (folderFilterSelect.value !== initialState.filter_folder) {
-                        folderFilterSelect.value = initialState.filter_folder;
-                        needs_refetch = true;
-                    }
-                }
-
-                const selectedTags = new Set(initialState.filter_tag.split(',').filter(Boolean));
-                multiSelectTagDropdown.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-                    cb.checked = selectedTags.has(cb.value);
-                });
-
                 renderSelectedList();
-                
+                await Promise.all([loadPresets(), fetchAndRender(false, initialState.filter_folder)]);
+
                 if (initialState.is_collapsed) {
                     setTimeout(() => {
-                        const controlsEl = widgetContainer.querySelector(".locallora-controls");
-                        if (!controlsEl) return;
-                        const contentHeight = selectedListEl.scrollHeight + controlsEl.offsetHeight;
+                        const contentHeight = selectedListEl.scrollHeight;
                         this.size[1] = contentHeight + HEADER_HEIGHT;
                         mainContainer.classList.add("gallery-collapsed");
-                        toggleGalleryBtn.textContent = "Show Gallery";
+                        toggleGalleryBtn.textContent = "展开图库";
                         this.setDirtyCanvas(true, true);
                     }, 0);
                 }
 
-                if (needs_refetch) {
-                    await fetchAndRender();
-                }
             };
 
             this.expandedHeight = this.size[1];
@@ -953,7 +1012,7 @@ const LocalLoraOnlyGalleryNode = {
                             if (!linkBtn) {
                                 linkBtn = document.createElement('a');
                                 linkBtn.className = 'card-btn lora-card-link-btn';
-                                linkBtn.title = 'Open download page';
+                                linkBtn.title = '打开下载页';
                                 linkBtn.innerHTML = '🔗';
                                 linkBtn.target = '_blank';
                                 linkBtn.addEventListener("click", (e) => e.stopPropagation());
@@ -987,7 +1046,7 @@ const LocalLoraOnlyGalleryNode = {
                         
                         const triggerDisplayEl = selectedCard.querySelector('.lora-card-triggers');
                         if(triggerDisplayEl) {
-                            triggerDisplayEl.textContent = newTriggers || 'No triggers';
+                            triggerDisplayEl.textContent = newTriggers || '';
                             triggerDisplayEl.title = newTriggers;
                         }
                         
@@ -1029,13 +1088,11 @@ const LocalLoraOnlyGalleryNode = {
                     saveStateAndFetch();
                 });
 
-                widgetContainer.querySelector(".clear-all-btn").addEventListener("click", () => {
+                clearSelection.addEventListener("click", () => {
                     this.loraData = [];
                     if (mainContainer.classList.contains("gallery-collapsed")) {
                         setTimeout(() => {
-                            const controlsEl = widgetContainer.querySelector(".locallora-controls");
-                            if (!controlsEl) return;
-                            const contentHeight = selectedListEl.scrollHeight + controlsEl.offsetHeight;
+                            const contentHeight = selectedListEl.scrollHeight;
                             this.size[1] = contentHeight + HEADER_HEIGHT;
                             this.setDirtyCanvas(true, true);
                         }, 0);
@@ -1061,7 +1118,7 @@ const LocalLoraOnlyGalleryNode = {
                 });
               
                 savePresetBtn.addEventListener("click", async () => {
-                    const presetName = prompt("Enter a name for this preset:", "");
+                    const presetName = prompt("请输入预设名称", "");
                     if (presetName && this.loraData.length > 0) {
                         const res = await api.fetchApi("/wzq/localloragallery/save_preset", {
                             method: "POST", headers: { "Content-Type": "application/json" },
@@ -1082,15 +1139,14 @@ const LocalLoraOnlyGalleryNode = {
                     
                     if (isCollapsing) {
                         this.expandedHeight = this.size[1];
-                        const controlsEl = widgetContainer.querySelector(".locallora-controls");
-                        const contentHeight = selectedListEl.scrollHeight + controlsEl.offsetHeight;
+                        const contentHeight = selectedListEl.scrollHeight;
                         this.size[1] = contentHeight + HEADER_HEIGHT;
                         mainContainer.classList.add("gallery-collapsed");
-                        toggleGalleryBtn.textContent = "Show Gallery";
+                        toggleGalleryBtn.textContent = "展开图库";
                     } else {
                         this.size[1] = this.expandedHeight;
                         mainContainer.classList.remove("gallery-collapsed");
-                        toggleGalleryBtn.textContent = "Hide Gallery";
+                        toggleGalleryBtn.textContent = "收起图库";
                     }
                     
                     LocalLoraOnlyGalleryNode.setUiState(this.id, this.properties.lora_gallery_unique_id, { 
@@ -1100,22 +1156,14 @@ const LocalLoraOnlyGalleryNode = {
                     app.graph.setDirty(true);
                 });
 
-                widgetContainer.querySelector(".toggle-all-btn").addEventListener("click", () => {
+                toggleSelection.addEventListener("click", () => {
                     const allOn = this.loraData.every(item => item.on);
                     this.loraData.forEach(item => item.on = !allOn);
                     renderSelectedList();
                     updateSelection();
                 });
 
-                const debouncedServerSearch = debounce(() => {
-                    this.currentPage = 1;
-                    fetchAndRender(false);
-                }, 300);
-
-                searchInput.addEventListener("input", () => {
-                    renderGallery(false);
-                    debouncedServerSearch();
-                });
+                searchInput.addEventListener("input", debounce(() => fetchAndRender(false), 160));
 
                 tagFilterInput.addEventListener("keydown", (e) => { if(e.key === 'Enter') saveStateAndFetch(); });
                 
@@ -1124,6 +1172,10 @@ const LocalLoraOnlyGalleryNode = {
                     const isVisible = multiSelectTagDropdown.style.display === 'block';
                     multiSelectTagDropdown.style.display = isVisible ? 'none' : 'block';
                     arrow.classList.toggle('open', !isVisible);
+                    if (!isVisible && !multiSelectTagDropdown.childElementCount) {
+                        multiSelectTagDropdown.textContent = "加载标签中…";
+                        loadAllTags();
+                    }
                 });
 
                 document.addEventListener('click', (e) => {

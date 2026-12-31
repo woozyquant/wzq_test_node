@@ -18,6 +18,11 @@ from aiohttp import web
 from server import PromptServer
 import folder_paths
 
+from .minimax_h3_prompt import omit_empty_material_links
+
+
+PromptServer.instance.add_on_prompt_handler(omit_empty_material_links)
+
 
 _MEDIA_CACHE_LOCKS = {}
 _MEDIA_CACHE_MAX_BYTES = 512 * 1024 * 1024

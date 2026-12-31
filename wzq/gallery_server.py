@@ -135,11 +135,11 @@ def _list_lora_names() -> list[str]:
         return []
 
 
-def _preview_candidates(relative_path: str) -> list[str]:
-    """Return existing preview file names next to a LoRA, best match first."""
+def _first_preview(relative_path: str) -> str | None:
+    """Return the first matching preview next to a LoRA."""
     full_path = folder_paths.get_full_path("loras", relative_path)
     if not full_path:
-        return []
+        return None
     stem = Path(full_path).stem
     directory = Path(full_path).parent
 
@@ -150,13 +150,10 @@ def _preview_candidates(relative_path: str) -> list[str]:
     for extension in PREVIEW_EXTENSIONS:
         ordered.append("preview" + extension)
 
-    result: list[str] = []
     for name in ordered:
-        if name in result:
-            continue
         if (directory / name).is_file():
-            result.append(name)
-    return result
+            return name
+    return None
 
 
 def _read_safetensors_metadata(full_path: str) -> dict:
@@ -255,13 +252,9 @@ def _build_entry(relative_path: str, metadata: dict) -> dict:
         "preview_url": "",
         "preview_type": "none",
     }
-    previews = _preview_candidates(relative_path)
-    if previews:
-        entry["preview_url"] = _preview_route(relative_path, previews[0])
-        entry["preview_type"] = "video" if Path(previews[0]).suffix.lower() in VIDEO_EXTENSIONS else "image"
-
     stored = metadata.get(relative_path)
     if isinstance(stored, dict):
+        entry["prompt"] = str(stored.get("prompt") or "")
         if stored.get("tags") is not None:
             entry["tags"] = _normalise_tags(stored.get("tags"))
         if stored.get("trigger_words") is not None:
@@ -272,15 +265,15 @@ def _build_entry(relative_path: str, metadata: dict) -> dict:
             entry["preview_url"] = str(stored["preview_url"])
             entry["preview_type"] = str(stored.get("preview_type") or "image")
 
-    if not entry["tags"] or not entry["trigger_words"]:
-        embedded = _embedded_metadata(relative_path)
-        if embedded:
-            if not entry["tags"]:
-                entry["tags"] = _tags_from_embedded(embedded)
-            if not entry["trigger_words"]:
-                entry["trigger_words"] = str(embedded.get("ss_training_comment") or "")
-
     return entry
+
+
+def _fill_embedded(entry: dict):
+    embedded = _embedded_metadata(entry["name"])
+    if not entry["tags"]:
+        entry["tags"] = _tags_from_embedded(embedded)
+    if not entry.get("trigger_words"):
+        entry["trigger_words"] = str(embedded.get("ss_training_comment") or "")
 
 
 def _all_entries() -> list[dict]:
@@ -341,7 +334,9 @@ async def localloragallery_get_loras(request):
                 continue
             if name_filter and name_filter not in entry["name"].lower():
                 continue
-            if not _matches_tags(entry, filter_tag, mode) and entry["name"] not in selected_set:
+            if filter_tag and not entry["tags"]:
+                _fill_embedded(entry)
+            if entry["name"] not in selected_set and not _matches_tags(entry, filter_tag, mode):
                 continue
             filtered.append(entry)
         if sort_order in ("date_desc", "date_asc"):
@@ -360,8 +355,17 @@ async def localloragallery_get_loras(request):
             filtered.sort(key=lambda item: (item["name"] not in selected_set, item["name"].lower()))
         total_pages = max(1, (len(filtered) + PAGE_SIZE - 1) // PAGE_SIZE)
         start = (page - 1) * PAGE_SIZE
+        page_entries = filtered[start:start + PAGE_SIZE]
+        for entry in page_entries:
+            if not entry.get("tags") or not entry.get("trigger_words"):
+                _fill_embedded(entry)
+            if not entry.get("preview_url"):
+                preview = _first_preview(entry["name"])
+                if preview:
+                    entry["preview_url"] = _preview_route(entry["name"], preview)
+                    entry["preview_type"] = "video" if Path(preview).suffix.lower() in VIDEO_EXTENSIONS else "image"
         return {
-            "loras": filtered[start:start + PAGE_SIZE],
+            "loras": page_entries,
             "folders": folders,
             "total_pages": total_pages,
             "current_page": page,
@@ -411,6 +415,8 @@ async def localloragallery_get_all_tags(request):
     def collect():
         counts: dict[str, int] = {}
         for entry in _all_entries():
+            if not entry["tags"]:
+                _fill_embedded(entry)
             for tag in entry.get("tags") or []:
                 counts[tag] = counts.get(tag, 0) + 1
         ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))

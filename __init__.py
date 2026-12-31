@@ -27,6 +27,7 @@ from .wzq.h3_erp_canvas import H3ERPCanvas
 from .wzq.panorama_preview import WZQPanoramaPreview
 from .wzq.image_loader import WZQImageLoader, WZQImageSplit8
 from .wzq.audio_loader import WZQAudioLoader
+from .wzq.materials import WZQMaterials
 from .wzq.smart_image_size import WZQSmartImageSize
 from .wzq.cut import WZQCut
 from .wzq.face_color_match import WZQFaceColorMatch
@@ -37,6 +38,7 @@ from .wzq.minimax_h3_prompt import (
     WZQMiniMaxH3Prompt,
 )
 from .wzq.prompt_manager import WZQPromptManager
+from .wzq.wildcards import WZQWildcards
 from .wzq.folder_shortcuts import WZQFolderShortcuts
 from .wzq.workflow_timer import WZQWorkflowTimer, WZQWorkflowTimerSimple
 from .wzq.pose_gallery import WZQPoseGallery
@@ -75,6 +77,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ERPCanvas": H3ERPCanvas,
     "WZQPanoramaPreview": WZQPanoramaPreview,
     "WZQImageLoader": WZQImageLoader,
+    "WZQMaterials": WZQMaterials,
     "WZQImageSplit8": WZQImageSplit8,
     "WZQAudioLoader": WZQAudioLoader,
     "wzq_image_out": WZQSmartImageSize,
@@ -85,6 +88,7 @@ NODE_CLASS_MAPPINGS = {
     "WZQMiniMaxH3MediaOutput": WZQMiniMaxH3MediaOutput,
     "WZQVideoCombineV2": VideoCombineV2,
     "WZQPromptManager": WZQPromptManager,
+    "WZQWildcards": WZQWildcards,
     "WZQFolderShortcuts": WZQFolderShortcuts,
     "WZQWorkflowTimer": WZQWorkflowTimer,
     "WZQWorkflowTimerSimple": WZQWorkflowTimerSimple,
@@ -140,6 +144,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
 
     # 加载器
     "WZQImageLoader": "WZQ 图像加载器",
+    "WZQMaterials": "wzq 素材",
     "WZQAudioLoader": "WZQ 音频加载器",
 
     # MiniMax H3
@@ -148,6 +153,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "WZQMiniMaxH3MediaOutput": "MiniMax-H3 Media Output (WZQ)",
     "WZQVideoCombineV2": "Video Combine V2 (WZQ)",
     "WZQPromptManager": "提示词管理器",
+    "WZQWildcards": "wzq Wildcards",
     "wzq-pose-gallery": "wzq-pose-gallery 姿势图库",
     "wzq-clothing-gallery": "wzq-clothing-gallery 服装图库",
 }
